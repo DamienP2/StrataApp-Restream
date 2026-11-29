@@ -1,0 +1,7 @@
+/target
+/data
+web/node_modules
+web/dist
+*.log
+.claude/
+web/player-test.html

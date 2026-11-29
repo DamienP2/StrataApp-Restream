@@ -1,0 +1,12 @@
+id = "restream"
+name = "Strata Restream"
+version = "0.1.0"
+icon = "radio"
+port = 8102
+access = "/strata/access"
+
+[requires]
+core = ">=0.5.24, <1"
+
+[run]
+command = "bin/strata-restream"

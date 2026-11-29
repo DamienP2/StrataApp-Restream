@@ -1,0 +1,37 @@
+[package]
+name = "strata-restream-server"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "strata-restream"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+axum = { version = "0.8", features = ["ws", "multipart"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "signal", "net", "process", "io-util"] }
+tower-http = { version = "0.6", features = ["fs", "cors", "trace"] }
+tower = { version = "0.5", features = ["util"] }
+rust-embed = { version = "8", features = ["mime-guess", "include-exclude"] }
+clap = { version = "4", features = ["derive", "env"] }
+arc-swap = "1"
+futures-util = "0.3"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
+tokio-tungstenite = "0.29"
+base64 = "0.22"
+flate2 = "1"
+jiff = "0.2"
+gethostname = "1"
+sysinfo = { version = "0.37", default-features = false, features = ["system", "disk"] }
+libc = "0.2"
+# MXL (the Core's sources and the Streamer's programme): the Core's crate, libmxl loaded at run time.
+strata-mxl = { git = "https://github.com/DamienP2/Strata-Core", rev = "767c7ee19b4cca13a907ddea702e9acd718d5e73" }
+
+[build-dependencies]
+flate2 = "1"

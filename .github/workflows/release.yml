@@ -1,0 +1,80 @@
+# La release de Strata Restream : l'archive de l'appli, sa fiche et ses empreintes (format des applis du Core).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  # Ou depuis GitHub : Actions › Release › Run workflow, avec la version (l'étiquette est créée).
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version à publier (ex. 0.1.0) ; vide : construire sans publier"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  release:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          IN="${INPUT_VERSION:-$GITHUB_REF_NAME}"
+          case "$IN" in v*|V*|[0-9]*) ;; *) IN="v$(grep -m1 '^version' strata-app.toml | cut -d'"' -f2)" ;; esac
+          V=$(scripts/set-version.sh "$IN" | sed 's/^version //')
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+
+      - name: Interface
+        working-directory: web
+        run: |
+          npm ci
+          node scripts/i18n-check.mjs
+          npm run build
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Serveur
+        env:
+          STRATA_VERSION: ${{ env.VERSION }}
+        run: cargo build --release --locked -p strata-restream-server
+
+      - name: Archive
+        run: |
+          NAME="restream-$VERSION-linux-x86_64"
+          mkdir -p "build/$NAME/bin" dist
+          cp target/release/strata-restream "build/$NAME/bin/"
+          cp strata-app.toml README.md "build/$NAME/"
+          test "$("build/$NAME/bin/strata-restream" --version)" = "strata-restream $VERSION"
+          tar -C build -czf "dist/$NAME.tar.gz" "$NAME"
+
+      - name: Fiche et empreintes
+        run: node scripts/release-manifest.mjs dist "$VERSION" restream strata-app.toml
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: restream-${{ env.VERSION }}
+          path: dist/*
+
+      - name: Publication
+        if: github.ref_type == 'tag' || inputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v$VERSION"; [ "$GITHUB_REF_TYPE" = tag ] && TAG="$GITHUB_REF_NAME"
+          PRE=""; case "$VERSION" in *-*) PRE="--prerelease" ;; esac
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "Strata Restream $VERSION" --generate-notes $PRE

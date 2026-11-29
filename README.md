@@ -1,0 +1,55 @@
+# Strata Restream
+
+Une appli de **Strata Core** : une source du cockpit diffusée en direct vers des destinations
+(RTMP, RTMPS, SRT), avec son programme (image, incrustation, habillage, son mixé). C'est le
+Streamer de Strata LiveCut, sorti en appli à part.
+
+## Ce que fait Restream
+
+- **Sources** : celles du cockpit Strata (entrées SDI, flux ST 2110, sources NDI, flux réseau,
+  directs YouTube…), qui arrivent d'elles-mêmes. Une source n'est reçue que pendant qu'on la
+  regarde dans le Streamer ou qu'elle part en direct (une heure au plus de réserve sur le disque).
+- **Programme** : l'image (fondu, coupe), une incrustation, des habillages, le mixage des pistes
+  son, l'écoute au casque.
+- **Directs** : chaque direct vers une destination est une sortie réseau du Core, ouverte au départ
+  et retirée à l'arrêt ; le Core l'encode et l'envoie, et réessaie seul quand le lien tombe. Les
+  directs en cours repartent d'eux-mêmes après un redémarrage.
+
+## Réglages
+
+*Réglages* (administrateurs) : les destinations (adresse, clé, encodage, ce que l'opérateur peut
+changer), ce que chaque groupe du Core peut faire (accès, mélangeur, lancer ses directs ou ceux des
+autres) et le délai du direct affiché.
+
+## Ce que fait le Core
+
+Les comptes et les groupes, la connexion, les sources (Sources du cockpit), l'envoi des directs
+(sorties réseau), la santé et les alertes, les mises à jour.
+
+## L'appli dans le Core
+
+`strata-app.toml` : identifiant `restream`, port 8102, `access = "/strata/access"`. Le Core lui donne
+son adresse d'écoute (`STRATA_APP_BIND`), son dossier de données (`STRATA_APP_DATA`), l'API du Core
+(`STRATA_CORE_URL`), le domaine et la bibliothèque MXL (`STRATA_MXL_DOMAIN`, `STRATA_MXL_LIB`). Il faut
+FFmpeg sur le serveur.
+
+Une release : `restream-<version>-linux-x86_64.tar.gz` (`bin/strata-restream`, la fiche), avec
+`release.json` et `SHA256SUMS` ; le Core l'installe depuis sa Bibliothèque.
+
+## Développer
+
+Prérequis : Rust (stable), Node.js 22, FFmpeg.
+
+```bash
+cd web && npm ci && npm run build && cd ..
+STRATA_RESTREAM_DEV=1 STRATA_APP_DATA=./data cargo run -- --bind 127.0.0.1:8102
+```
+
+`STRATA_RESTREAM_DEV=1` : sans le Core devant, la personne est un administrateur local.
+
+Vérifier : `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cd web && npm run typecheck &&
+npm run i18n`.
+
+## Publier une version
+
+Actions › Release › Run workflow, avec la version (`0.1.0`).
