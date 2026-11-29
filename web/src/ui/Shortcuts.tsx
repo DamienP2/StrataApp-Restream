@@ -24,23 +24,6 @@ export interface ShortcutGroup {
 /** The app's shortcuts (English texts, translated where shown). */
 export const SHORTCUTS: ShortcutGroup[] = [
   {
-    title: 'Extraction',
-    items: [
-      { label: 'Play / pause (back to normal speed)', keys: ['K'], or: [['Space']] },
-      { label: '10 s on', keys: ['L'], or: [['Up']] },
-      { label: '10 s back', keys: ['J'], or: [['Down']] },
-      { label: 'Fast forwards: ×1.5, ×2, ×4', keys: ['F'] },
-      { label: 'Fast backwards: ×1.5, ×2, ×4', keys: ['R'] },
-      { label: 'Previous frame', keys: ['Left'] },
-      { label: 'Next frame', keys: ['Right'] },
-      { label: 'Sound off / on', keys: ['M'] },
-      { label: 'Set the in point', keys: ['I'] },
-      { label: 'Set the out point', keys: ['O'] },
-      { label: 'Go to the in point', keys: ['Shift', 'I'] },
-      { label: 'Go to the out point', keys: ['Shift', 'O'] },
-    ],
-  },
-  {
     title: 'General',
     items: [{ label: 'Keyboard shortcuts', keys: ['?'] }],
   },
