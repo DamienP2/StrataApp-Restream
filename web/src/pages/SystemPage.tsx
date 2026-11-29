@@ -1,5 +1,5 @@
 /* /settings/<section>: Restream's own settings, the list of sections on the left, the open one on the
- * right. What the Strata cockpit (the Core) does for every app is not here: the sources, the
+ * right. What Strata Core (the Core) does for every app is not here: the sources, the
  * network outputs, the resources and the health, the updates. */
 import { useDisplayPref } from '../displayPrefs';
 import { lazy, Suspense, useEffect, type ComponentType, type LazyExoticComponent } from 'react';
@@ -20,7 +20,7 @@ interface Section {
   page: LazyExoticComponent<ComponentType>;
 }
 
-/** Sections now part of another page (or of the Strata cockpit): their old addresses open another. */
+/** Sections now part of another page (or of Strata Core): their old addresses open another. */
 const MOVED: Record<string, string> = { sources: 'destinations', storage: 'general', sends: 'general', users: 'groups', security: 'groups' };
 
 interface Group {
@@ -37,7 +37,7 @@ export const SYSTEM: Group[] = [
   {
     title: 'Access',
     sections: [
-      // The accounts, their groups and the sign-in are the Strata cockpit's: here, what each group may do.
+      // The accounts, their groups and the sign-in are Strata Core's: here, what each group may do.
       { id: 'groups', label: 'Groups', icon: UsersRound, admin: true, page: page(() => import('./Groups'), 'Groups') },
       { id: 'roles', label: 'Rights', icon: KeyRound, admin: true, page: page(() => import('../settings/Roles'), 'Roles') },
     ],

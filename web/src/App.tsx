@@ -40,15 +40,15 @@ export function App() {
     document.title = 'Strata Restream';
   }, []);
   if (!auth) return <div className="loading">{t('Connecting…')}</div>;
-  // No one said by the Strata cockpit: Restream is opened from it (it signs in).
+  // No one said by Strata Core: Restream is opened from it (it signs in).
   if (!user)
     return (
       <div className="no-rights" key={lang}>
         <Ban size={28} />
-        <h1>{t('Open Strata Restream from the Strata cockpit')}</h1>
+        <h1>{t('Open Strata Restream from Strata Core')}</h1>
         <p>
           <a className="btn primary" href={cockpitUrl()}>
-            {t('Strata cockpit')}
+            {t('Strata Core')}
           </a>
         </p>
       </div>

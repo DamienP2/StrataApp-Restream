@@ -222,7 +222,7 @@ impl<S: Send + Sync> FromRequestParts<S> for CurrentUser {
             .map(CurrentUser)
             .ok_or((
                 StatusCode::UNAUTHORIZED,
-                "open Strata Restream from the Strata cockpit".into(),
+                "open Strata Restream from Strata Core".into(),
             ))
     }
 }

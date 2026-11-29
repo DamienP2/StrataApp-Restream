@@ -1,6 +1,6 @@
 /*
- * The user menu: avatar + name; who, keyboard shortcuts, back to the cockpit, sign out. The
- * language and the theme are chosen in the Strata cockpit (they come with the account).
+ * The user menu: avatar + name; who, keyboard shortcuts, back to the Core, sign out. The
+ * language and the theme are chosen in Strata Core (they come with the account).
  */
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Keyboard, LayoutGrid, LogOut } from 'lucide-react';
@@ -77,7 +77,7 @@ export function UserMenu({ named = false }: { named?: boolean }) {
             <span className="ux1-cap">?</span>
           </button>
           <a role="menuitem" className="ux1-mi" href={cockpitUrl()}>
-            <LayoutGrid size={14} /> {t('Strata cockpit')}
+            <LayoutGrid size={14} /> {t('Strata Core')}
           </a>
           <div className="menu-sep" />
           <button

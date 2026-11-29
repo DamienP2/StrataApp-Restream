@@ -33,11 +33,11 @@ export interface AuthState {
   localAccounts: 'none' | 'adminOnly' | 'all';
   /** The live shown in the app: its fixed delay (s), or null (the player's own). */
   liveDelay?: number | null;
-  /** The Strata cockpit (the Core), as the browser sees it: back, sign out. */
+  /** The Strata Core (the Core), as the browser sees it: back, sign out. */
   cockpit?: string | null;
 }
 
-/** The cockpit's address with `?logout=1` (the Core closes its session) or as it is. */
+/** The Core's address with `?logout=1` (the Core closes its session) or as it is. */
 export function cockpitUrl(logout = false): string {
   const base = useApp.getState().auth?.cockpit || '/';
   if (!logout) return base;
@@ -79,7 +79,7 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
   if (body !== undefined) headers['Content-Type'] = raw ? (body as Blob).type || 'application/octet-stream' : 'application/json';
   const res = await fetch(path, { method, credentials: 'same-origin', headers, body: body === undefined ? undefined : raw ? (body as Blob) : JSON.stringify(body) });
   if (res.status === 401 && !path.startsWith('/api/auth/')) {
-    // The cockpit's session ended: the page asked again goes through the cockpit's sign-in.
+    // The Core's session ended: the page asked again goes through the Core's sign-in.
     const a = useApp.getState().auth;
     if (a?.user) location.reload();
   }
@@ -172,7 +172,7 @@ export const useApp = create<AppStore>((set, get) => ({
     greeted = false;
     socket?.close();
     socket = null;
-    // The session is the cockpit's: it signs out there.
+    // The session is the Core's: it signs out there.
     location.href = cockpitUrl(true);
   },
 

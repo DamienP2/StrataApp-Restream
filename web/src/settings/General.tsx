@@ -1,5 +1,5 @@
 /* Système › Serveur › Général: the live shown in the app, the resources' guard. The server's name,
- * its time zone, its clock and where it is reached are the Strata cockpit's. */
+ * its time zone, its clock and where it is reached are Strata Core's. */
 import { useEffect } from 'react';
 import { Gauge, Radio } from 'lucide-react';
 import { t } from '../i18n';

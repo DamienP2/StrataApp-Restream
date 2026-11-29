@@ -1,6 +1,6 @@
 // The app's own data, as the server sends it.
 
-/** `core`: a source of the Strata cockpit (its key in `url`: `stream-in/<id>`, `sdi/<card>/<n>`, `ndi-in/<name>`…). */
+/** `core`: a source of Strata Core (its key in `url`: `stream-in/<id>`, `sdi/<card>/<n>`, `ndi-in/<name>`…). */
 export type Protocol = 'core' | 'web' | 'pattern' | 'page';
 
 /** A recorder's settings. */
@@ -8,7 +8,7 @@ export interface Recorder {
   id: string;
   name: string;
   protocol: Protocol;
-  /** core: the source's key in the Strata cockpit; web: the live's address. */
+  /** core: the source's key in Strata Core; web: the live's address. */
   url: string;
   /** rtmp / srt: listen (the source pushes) or call (we pull). */
   mode: 'listener' | 'caller';

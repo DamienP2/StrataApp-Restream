@@ -1,4 +1,4 @@
-// The accounts of the Strata cockpit (admins): GET /api/people.
+// The accounts of Strata Core (admins): GET /api/people.
 import { create } from 'zustand';
 import { api, type PublicUser } from '../store';
 

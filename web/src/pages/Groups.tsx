@@ -1,5 +1,5 @@
 /*
- * Système › Accès › Groupes: the groups of the Strata cockpit (made and filled there), each with
+ * Système › Accès › Groupes: the groups of Strata Core (made and filled there), each with
  * what its members may do here: rights, sources, file servers, destinations. An account gets what
  * each of its groups gives.
  */
@@ -169,14 +169,14 @@ export function Groups() {
     <>
       <PageHead title={t('Groups')} sub={groups ? tn(groups.length, '{n} group', '{n} groups') : undefined}>
         <a className="btn" href={cockpitUrl()}>
-          <UsersRound size={14} /> {t('Strata cockpit')}
+          <UsersRound size={14} /> {t('Strata Core')}
         </a>
       </PageHead>
-      <p className="muted gr-note">{t('The groups and their members are managed in the Strata cockpit (Settings › People). Here, what each group may do in Restream.')}</p>
+      <p className="muted gr-note">{t('The groups and their members are managed in Strata Core (Settings › People). Here, what each group may do in Restream.')}</p>
       {groups === null ? (
         <div className="loading">{t('Loading…')}</div>
       ) : groups.length === 0 ? (
-        <p className="muted">{t('No group in the Strata cockpit yet.')}</p>
+        <p className="muted">{t('No group in Strata Core yet.')}</p>
       ) : (
         <div className="gr-grid">{groups.map(card)}</div>
       )}
@@ -232,7 +232,7 @@ function GroupModal({ group, users, onClose }: { group: Group; users: PublicUser
   const [destsScope, setDests] = useState<Scope>(group?.dests ?? { all: true, ids: [] });
   const [q, setQ] = useState('');
   const [busy, setBusy] = useState(false);
-  // Its members, as the Strata cockpit says (the admins may do everything here anyway).
+  // Its members, as Strata Core says (the admins may do everything here anyway).
   const shown = users.filter((u) => members.has(u.id) && (!q.trim() || `${u.username} ${u.displayName}`.toLowerCase().includes(q.trim().toLowerCase())));
   const flip = (set: (f: (s: Set<string>) => Set<string>) => void, id: string) =>
     set((m) => {
@@ -302,7 +302,7 @@ function GroupModal({ group, users, onClose }: { group: Group; users: PublicUser
                     </label>
                   ))}
                   {shown.length === 0 && <span className="muted">{t('No member yet')}</span>}
-                  <span className="muted">{t('The members are managed in the Strata cockpit (Settings › People).')}</span>
+                  <span className="muted">{t('The members are managed in Strata Core (Settings › People).')}</span>
                 </div>
               </div>
             )}
