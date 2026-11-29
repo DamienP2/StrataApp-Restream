@@ -34,4 +34,5 @@ export const core: Record<string, string> = {
   App: 'Appli',
   'Its name in the cockpit.': 'Son nom dans le cockpit.',
   Pages: 'Pages',
+  'Server time': 'Heure du serveur',
 };

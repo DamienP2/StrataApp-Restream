@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect } from 'react';
-import { Ban, CircleHelp, Radio, Settings } from 'lucide-react';
+import { Ban, CircleHelp, Moon, Radio, Settings, Sun } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { loadDisplayPrefs, useDisplayPrefs } from './displayPrefs';
 import { t, useLang } from './i18n';
@@ -10,6 +10,8 @@ import { ContextMenuHost } from './ui/ContextMenu';
 import { DialogHost } from './ui/dialogs';
 import { Shortcuts } from './ui/Shortcuts';
 import { StatusPill } from './ui/StatusPill';
+import { ServerClock } from './ui/ServerClock';
+import { setTheme, useTheme } from './theme';
 import { setLiveDelay } from './player';
 import { Toasts } from './ui/Toasts';
 import { FollowTip } from './ui/FollowTip';
@@ -64,6 +66,17 @@ export function App() {
   );
 }
 
+/** Dark or light, as in Strata Probe (the choice kept in this browser). */
+function ThemeButton() {
+  const theme = useTheme((s) => s.theme);
+  const light = theme === 'light' || (theme === 'system' && document.documentElement.dataset.theme === 'light');
+  return (
+    <button type="button" className="learn-help" title={t('Theme')} aria-label={t('Theme')} onClick={() => setTheme(light ? 'dark' : 'light')}>
+      {light ? <Moon size={16} /> : <Sun size={16} />}
+    </button>
+  );
+}
+
 function HelpButton({ on }: { on: boolean }) {
   return (
     <button type="button" className={`learn-help ${on ? 'on' : ''}`} title={t('Help')} aria-current={on ? 'page' : undefined} onClick={() => void navigate('/help')}>
@@ -85,6 +98,7 @@ function Tab({ on, icon, label, path, dot, count }: { on: boolean; icon: React.R
 
 function Shell({ route }: { route: Route }) {
   const user = useApp((s) => s.auth?.user);
+  const connected = useApp((s) => s.connected);
   const system = visibleSystem(user).length > 0;
   // The pages its groups open (Système › Accès › Autorisations).
   const pages = {
@@ -139,7 +153,8 @@ function Shell({ route }: { route: Route }) {
         <Brand />
         <div className="lc-title">{title}</div>
         <div className="spacer" />
-        <StatusPill />
+        {connected ? <ServerClock /> : <StatusPill />}
+        <ThemeButton />
         {!nothing && <HelpButton on={route.page === 'help'} />}
         <UserMenu named />
       </nav>
