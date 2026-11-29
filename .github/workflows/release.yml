@@ -1,4 +1,4 @@
-# La release de Strata Restream : l'archive de l'appli, sa fiche et ses empreintes (format des applis du Core).
+# La release de Strata Restream : l'archive de l'appli, sa fiche et ses empreintes (format des applis du Core, comme les autres applis Strata).
 name: Release
 
 on:
