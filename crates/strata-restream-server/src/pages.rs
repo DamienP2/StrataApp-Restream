@@ -527,11 +527,13 @@ async fn film(pages: &Pages, page: &Arc<Page>, display: u32, socket: &Path, audi
     let mut enc = std::process::Command::new(&pages.ffmpeg);
     enc.args(["-hide_banner", "-nostdin", "-loglevel", "error"]);
     if page.sound {
-        enc.args(["-thread_queue_size", "1024", "-f", "f32le", "-ar", "48000", "-ac", "2", "-i", &format!("tcp://127.0.0.1:{audio_port}?listen=1")]);
+        enc.args(["-probesize", "32", "-analyzeduration", "0", "-thread_queue_size", "1024", "-f", "f32le", "-ar", "48000", "-ac", "2", "-i", &format!("tcp://127.0.0.1:{audio_port}?listen=1")]);
     } else {
         enc.args(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]);
     }
-    enc.args(["-thread_queue_size", "64", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", &format!("{w}x{h}"), "-framerate", &rate, "-i", "pipe:0"]);
+    // Raw inputs whose format is given: not probed (the picture and the sound come from the same
+    // FFmpeg: one probed long while the other waits would hold both).
+    enc.args(["-probesize", "32", "-analyzeduration", "0", "-thread_queue_size", "64", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", &format!("{w}x{h}"), "-framerate", &rate, "-i", "pipe:0"]);
     let k = page.kbps;
     enc.args(["-map", "1:v", "-map", "0:a", "-c:v", "libx264", "-preset", "superfast", "-pix_fmt", "yuv420p"]);
     enc.args(crate::recorder::rate_args(k, page.cbr));

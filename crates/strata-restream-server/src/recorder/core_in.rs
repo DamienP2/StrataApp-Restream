@@ -274,7 +274,14 @@ pub fn encoder_args(
         "-loglevel",
         "warning",
     ]);
+    // Raw inputs whose format is given: nothing to probe. Else FFmpeg reads megabytes of
+    // sound before starting, while the picture waits: the pump (a picture and its sound
+    // together) and FFmpeg would wait for each other (1080p50: every time).
     a.extend(s(&[
+        "-probesize",
+        "32",
+        "-analyzeduration",
+        "0",
         "-thread_queue_size",
         "64",
         "-f",
@@ -288,6 +295,10 @@ pub fn encoder_args(
     ]));
     let n = channels.max(1) as u32;
     a.extend(s(&[
+        "-probesize",
+        "32",
+        "-analyzeduration",
+        "0",
         "-thread_queue_size",
         "1024",
         "-f",
