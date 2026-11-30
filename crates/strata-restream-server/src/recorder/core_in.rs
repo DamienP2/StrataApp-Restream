@@ -181,8 +181,12 @@ impl Recording {
 /// program receives it: recorded as it was sent.
 pub fn relay_of(c: &RecorderConfig) -> Option<String> {
     let relay = core().relay_of(c.url.trim())?;
-    // A relay is received by one program only: another app (or another recorder of this source)
-    // has it already, the source is read in MXL instead.
+    // Served over TCP (Core 0.5.30 on): every app gets its own copy.
+    if relay.starts_with("tcp://") {
+        return Some(relay);
+    }
+    // Over UDP (an older Core), a relay is received by one program only: another app (or another
+    // recorder of this source) has it already, the source is read in MXL instead.
     let port: u16 = relay.rsplit(':').next()?.trim_end_matches('/').parse().ok()?;
     match std::net::UdpSocket::bind(("127.0.0.1", port)) {
         Ok(_) => Some(relay),
