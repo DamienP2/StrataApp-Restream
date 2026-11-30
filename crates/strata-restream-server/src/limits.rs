@@ -98,7 +98,8 @@ pub fn recording(c: &RecorderConfig) -> Cost {
 
 /// Is there room for it? Err: 409, the reason as JSON for the interface's window.
 pub fn check(s: &AppState, cost: &Cost) -> Result<(), (StatusCode, String)> {
-    let limits = s.config.load().limits.clone();
+    // The guard of the Core (Strata Core › Health › Resources), else the settings'.
+    let limits = crate::core::guard_limits().unwrap_or_else(|| s.config.load().limits.clone());
     if !limits.enabled {
         return Ok(());
     }

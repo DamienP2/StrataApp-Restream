@@ -1896,3 +1896,4 @@ th .gr-ico, .gr-opt .gr-ico { width: 22px; height: 22px; border-radius: 6px; }
 /* L'heure du serveur dans la barre du haut (comme Strata Probe). */
 .lc-clock { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-2); padding: 4px 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); white-space: nowrap; }
 .lc-clock b { font-family: var(--mono); font-weight: 500; color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; min-width: 11ch; }
+.lc-rail .lc-out { position: absolute; right: 4px; top: 4px; color: var(--accent-2); }

@@ -37,6 +37,16 @@ export interface AuthState {
   cockpit?: string | null;
 }
 
+/** Restream's settings in the Core (Strata Core › Settings › Restream). */
+export function coreSettingsUrl(): string {
+  const base = useApp.getState().auth?.cockpit || '/';
+  try {
+    return new URL('reglages/applis/restream', new URL(base, location.href)).toString();
+  } catch {
+    return '/reglages/applis/restream';
+  }
+}
+
 /** The Core's address with `?logout=1` (the Core closes its session) or as it is. */
 export function cockpitUrl(logout = false): string {
   const base = useApp.getState().auth?.cockpit || '/';

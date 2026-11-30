@@ -37,6 +37,7 @@ mod sends;
 mod slates;
 mod state;
 mod storage;
+mod strata;
 mod streams;
 mod system;
 mod ts;

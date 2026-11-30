@@ -1373,6 +1373,13 @@ impl Manager {
             }
             self.list_changed();
         }
+        self.share_source_keys();
+    }
+
+    /// Which source of the Core each recorder reads, for the sources the Core gives each account.
+    pub fn share_source_keys(&self) {
+        let keys = self.recs().into_iter().map(|r| r.config()).filter(|c| c.protocol == Protocol::Core).map(|c| (c.id.clone(), c.url.clone())).collect();
+        crate::groups::set_source_keys(keys);
     }
 
     pub fn create(self: &Arc<Self>, mut c: RecorderConfig) -> Result<Value, String> {

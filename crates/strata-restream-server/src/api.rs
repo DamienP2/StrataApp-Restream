@@ -40,6 +40,7 @@ pub fn router() -> Router<Shared> {
         .merge(crate::roles::routes())
         .merge(crate::prefs::routes())
         .merge(crate::system::routes())
+        .merge(crate::strata::routes())
         .merge(crate::ws::routes())
         .merge(crate::storage::routes())
         .merge(crate::recorder::routes())

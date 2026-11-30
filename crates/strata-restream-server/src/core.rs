@@ -310,6 +310,27 @@ impl Core {
     }
 }
 
+/// Le garde-fou du Core (Santé › Ressources), gardé 5 s ; None : un Core qui n'en a pas.
+pub fn guard_limits() -> Option<crate::limits::Limits> {
+    static G: Mutex<Option<(Instant, Option<crate::limits::Limits>)>> = Mutex::new(None);
+    if let Some((t, v)) = G.lock().unwrap().as_ref() {
+        if t.elapsed() < Duration::from_secs(5) {
+            return v.clone();
+        }
+    }
+    let v = core().get("/api/guard").ok().map(|g| {
+        let l = &g["limits"];
+        crate::limits::Limits {
+            enabled: l["enabled"].as_bool().unwrap_or(true),
+            max_cpu: l["maxCpu"].as_u64().unwrap_or(85) as u32,
+            max_memory: l["maxMemory"].as_u64().unwrap_or(90) as u32,
+            upload_mbps: l["maxOutMbps"].as_f64().unwrap_or(0.0),
+        }
+    });
+    *G.lock().unwrap() = Some((Instant::now(), v.clone()));
+    v
+}
+
 /// Encodage en pourcentage d'un paramètre d'adresse.
 pub fn encode(s: &str) -> String {
     s.bytes()

@@ -6,8 +6,7 @@ import { useEffect, useState } from 'react';
 import { WifiOff } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { t } from '../i18n';
-import { navigate } from '../router';
-import { api, can, useApp, type AuthState } from '../store';
+import { api, can, coreSettingsUrl, useApp, type AuthState } from '../store';
 import { formatBytes } from './format';
 import { useMetrics, watchMetrics } from './metrics';
 
@@ -79,7 +78,7 @@ export function StatusPill() {
   const cls = `ux1-pill ${state === 'ok' ? '' : state}`;
   if (can.admin(user))
     return (
-      <button type="button" className={cls} title={tip} onClick={() => navigate('/settings/storage')}>
+      <button type="button" className={cls} title={tip} onClick={() => (location.href = coreSettingsUrl())}>
         {body}
       </button>
     );

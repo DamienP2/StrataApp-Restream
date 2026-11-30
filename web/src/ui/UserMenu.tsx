@@ -8,7 +8,7 @@ import { t, tc } from '../i18n';
 import { cockpitUrl, useApp, type PublicUser } from '../store';
 import { useMenuKeys } from './menuKeys';
 import { openShortcuts } from './Shortcuts';
-import { groupName, loadGroups, useGroups } from '../pages/Groups';
+import { groupName, loadGroups, useGroups } from '../groups';
 
 export const displayName = (u: Pick<PublicUser, 'displayName' | 'username'>) => u.displayName || u.username;
 export const initial = (u: Pick<PublicUser, 'displayName' | 'username'>) => (displayName(u).trim()[0] ?? '?').toUpperCase();

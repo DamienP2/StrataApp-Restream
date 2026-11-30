@@ -4,9 +4,37 @@ version = "0.1.0"
 icon = "radio"
 port = 8102
 access = "/strata/access"
+settings = "/strata/settings"
 
 [requires]
-core = ">=0.5.24, <1"
+core = ">=0.5.28, <1"
 
 [run]
 command = "bin/strata-restream"
+
+[outputs]
+name = "Destinations"
+
+[[rights]]
+id = "stream.access"
+group = "Streamer"
+name = "Accès"
+default = true
+
+[[rights]]
+id = "stream.mixer"
+group = "Streamer"
+name = "Piloter le programme"
+
+[[rights]]
+id = "stream.run.own"
+group = "Streamer"
+name = "Lancer et arrêter ses lives"
+
+[[rights]]
+id = "stream.run.all"
+group = "Streamer"
+name = "Lancer et arrêter les lives des autres"
+
+[scopes]
+sources = true

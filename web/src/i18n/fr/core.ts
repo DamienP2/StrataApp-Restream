@@ -29,6 +29,7 @@ export const core: Record<string, string> = {
   'Choose a source of the Core: its picture shows at once.': 'Choisissez une source du Core : son image s’affiche aussitôt.',
   'Read from the stream once it is recorded (a network stream recorded as sent).': 'Lu dans le flux une fois enregistré (un flux réseau enregistré tel qu’envoyé).',
   Settings: 'Réglages',
+  'Settings (in Strata Core)': 'Réglages (dans Strata Core)',
   'The sources of Strata Core come here by themselves (SDI, ST 2110, NDI, network streams, YouTube…).': 'Les sources de Strata Core arrivent ici d’elles-mêmes (SDI, ST 2110, NDI, flux réseau, YouTube…).',
   'Delete (still in the Core)': 'Supprimer (encore dans le Core)',
   App: 'Appli',

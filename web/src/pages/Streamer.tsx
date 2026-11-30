@@ -20,7 +20,7 @@ import { Empty } from '../ui/Empty';
 import { useAudioOut } from '../ui/AudioUi';
 import { matrix } from '../ui/Channels';
 import { clockOf, mbps, useDestinations, useStreams, volume, type Destination, type StreamInfo } from '../streams';
-import { encodingOf, ProtoTag, Spark } from '../settings/Destinations';
+import { encodingOf, ProtoTag, Spark } from '../ui/destination';
 import type { Recorder } from '../types';
 import { explainGuard } from '../ui/guard';
 import { confirmDialog } from '../ui/dialogs';

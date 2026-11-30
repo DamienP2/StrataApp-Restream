@@ -37,6 +37,11 @@ pub struct User {
     pub lang: String,
     /// "dark" | "light" | "system"; empty = dark.
     pub theme: String,
+    /// Its rights in Restream, given by the Core (`X-Strata-Rights`); None: a Core that does not
+    /// say them (Restream's own groups then).
+    pub rights: Option<Vec<String>>,
+    /// The sources of the Core it may use (`X-Strata-Sources`); None: all of them.
+    pub sources: Option<Vec<String>>,
 }
 
 /// Un en-tête encodé en pourcentage.
@@ -76,7 +81,13 @@ impl User {
     /// May this account do this (`crate::roles::PERMS`)? An admin may do everything; the others
     /// what their groups give.
     pub fn can(&self, perm: &str) -> bool {
-        self.is_admin() || crate::groups::allows(self, perm)
+        if self.is_admin() {
+            return true;
+        }
+        match &self.rights {
+            Some(r) => r.iter().any(|x| x == perm),
+            None => crate::groups::allows(self, perm),
+        }
     }
     /// Makes clips.
     pub fn can_extract(&self) -> bool {
@@ -110,6 +121,8 @@ impl User {
                 .collect(),
             lang: header(h, "x-strata-lang").unwrap_or_default(),
             theme: header(h, "x-strata-theme").unwrap_or_default(),
+            rights: header(h, "x-strata-rights").map(|v| v.split(',').map(str::trim).filter(|x| !x.is_empty()).map(str::to_string).collect()),
+            sources: header(h, "x-strata-sources").filter(|v| v.trim() != "*").map(|v| v.split(',').map(str::trim).filter(|x| !x.is_empty()).map(decode).collect()),
         })
     }
 

@@ -66,6 +66,9 @@ pub struct Destination {
     /// What the operator may change in the Streamer: the server's address, the video bitrate.
     pub expose_url: bool,
     pub expose_bitrate: bool,
+    /// A network destination of the Core (Strata Core › Destinations): set there, its key with it.
+    #[serde(skip)]
+    pub core: bool,
 }
 
 impl Destination {
@@ -140,6 +143,16 @@ pub struct Overrides {
 /// The destination as it is sent to: its settings with what this live changed.
 fn effective(d: &Destination, o: &Overrides) -> Result<Destination, String> {
     let mut d = d.clone();
+    // The Core's: set there; only a key given for this live (when it has none).
+    if d.core {
+        if d.key_live {
+            if o.key.trim().is_empty() {
+                return Err("give the stream key of this live".into());
+            }
+            d.key = o.key.trim().to_string();
+        }
+        return Ok(d);
+    }
     if d.key_live {
         if o.key.trim().is_empty() && !d.srt() {
             return Err("give the stream key of this live".into());
@@ -214,8 +227,48 @@ fn core_output(d: &Destination, source: &str, label: &str, fps: Option<f64>) -> 
     })
 }
 
+/// The Core's destinations Restream may use (Strata Core › Restream › Destinations), read again
+/// after 2 s; None: an older Core (Restream's own list then).
+fn core_destinations() -> Option<Vec<Value>> {
+    static C: Mutex<Option<(std::time::Instant, Option<Vec<Value>>)>> = Mutex::new(None);
+    if let Some((t, v)) = C.lock().unwrap().as_ref() {
+        if t.elapsed() < Duration::from_secs(2) {
+            return v.clone();
+        }
+    }
+    let path = format!("/api/apps/{}/destinations", crate::core::encode(&crate::core::app_id()));
+    let v = crate::core::core().get(&path).ok().and_then(|v| v["destinations"].as_array().cloned());
+    *C.lock().unwrap() = Some((std::time::Instant::now(), v.clone()));
+    v
+}
+
+/// A destination of the Core, as the Streamer uses it.
+fn from_core(v: &Value) -> Destination {
+    let url = v["url"].as_str().unwrap_or("").to_string();
+    let protocol = url.split("://").next().unwrap_or("").to_ascii_lowercase();
+    let srt = protocol == "srt";
+    Destination {
+        id: v["id"].as_str().unwrap_or("").to_string(),
+        name: v["name"].as_str().unwrap_or("").to_string(),
+        protocol: if matches!(protocol.as_str(), "rtmp" | "rtmps" | "srt") { protocol } else { "rtmp".into() },
+        url,
+        // No key set in the Core: given for each live.
+        key_live: !srt && !v["hasKey"].as_bool().unwrap_or(false),
+        encode: if v["format"].as_str().unwrap_or("").is_empty() { "copy".into() } else { "h264".into() },
+        video_kbps: v["videoKbps"].as_u64().unwrap_or(0) as u32,
+        audio_kbps: v["audioKbps"].as_u64().unwrap_or(0) as u32,
+        core: true,
+        ..Destination::default()
+    }
+}
+
 /// The state the Core gives of one of Restream's outputs (None: it has none by that id).
 fn core_status(id: &str) -> Result<Option<Value>, String> {
+    if let Some(dest) = id.strip_prefix("core:") {
+        let path = format!("/api/apps/{}/destinations", crate::core::encode(&crate::core::app_id()));
+        let list = crate::core::core().get(&path)?;
+        return Ok(list["destinations"].as_array().and_then(|a| a.iter().find(|o| o["id"].as_str() == Some(dest)).cloned()));
+    }
     let app = crate::core::app_id();
     let full = format!("{app}-{id}");
     let list = crate::core::core().get(&format!(
@@ -230,9 +283,16 @@ fn core_status(id: &str) -> Result<Option<Value>, String> {
     }))
 }
 
-/// Removes one of Restream's outputs from the Core.
+/// Removes one of Restream's outputs from the Core (a destination of the Core: stopped).
 fn core_remove(id: &str) {
     let app = crate::core::app_id();
+    if let Some(dest) = id.strip_prefix("core:") {
+        let path = format!("/api/apps/{}/destinations/{}/stop", crate::core::encode(&app), crate::core::encode(dest));
+        if let Err(e) = crate::core::core().post(&path, &json!({})) {
+            tracing::debug!("{e}");
+        }
+        return;
+    }
     if let Err(e) = crate::core::core().delete(&format!(
         "/api/streams/app/outputs/{}?app={}",
         crate::core::encode(id),
@@ -362,7 +422,11 @@ impl Streams {
     }
 
     pub fn list(&self) -> Vec<Destination> {
-        let mut all: Vec<Destination> = crate::paths::read_json(&path(&self.data_dir)).unwrap_or_default();
+        // The Core's destinations when the Core says them (set there, not here).
+        let mut all: Vec<Destination> = match core_destinations() {
+            Some(list) => list.iter().map(from_core).filter(|d| !d.id.is_empty()).collect(),
+            None => crate::paths::read_json(&path(&self.data_dir)).unwrap_or_default(),
+        };
         all.sort_by_key(|d| d.name.to_lowercase());
         all
     }
@@ -708,9 +772,20 @@ impl Streams {
                     .map(|m| m.fps_num as f64 / m.fps_den.max(1) as f64);
                 (format!("{} → {}", rec.config().name, d.name), fps)
             };
-            let out = live_output(&s.dest);
-            let body = core_output(&d, &s.source, &label, fps);
-            let path = format!("/api/streams/app/outputs/{}", crate::core::encode(&out));
+            let (out, body, path) = if d.core {
+                // A destination of the Core: the programme sent there (its key given for this live, if any).
+                let app = crate::core::app_id();
+                (
+                    format!("core:{}", s.dest),
+                    json!({ "source": crate::engine::program_flow(&s.source), "key": if d.key_live { d.key.clone() } else { String::new() } }),
+                    format!("/api/apps/{}/destinations/{}/start", crate::core::encode(&app), crate::core::encode(&s.dest)),
+                )
+            } else {
+                let out = live_output(&s.dest);
+                let body = core_output(&d, &s.source, &label, fps);
+                let path = format!("/api/streams/app/outputs/{}", crate::core::encode(&out));
+                (out, body, path)
+            };
             let declared =
                 tokio::task::spawn_blocking(move || crate::core::core().post(&path, &body))
                     .await
@@ -886,6 +961,9 @@ impl Streams {
     /// its passphrase) until it takes them (15 s at most). Ok with how long it took, else why.
     pub async fn test(&self, dest_id: &str, o: &Overrides) -> Result<Value, String> {
         let dest = self.get(dest_id).ok_or("no such destination")?;
+        if dest.core {
+            return Err("this destination is tried in Strata Core (Destinations › Network streams)".into());
+        }
         let mut o = o.clone();
         if dest.key_live && o.key.trim().is_empty() && !dest.srt() {
             o.key = "test".into(); // no key yet: the server is tried (it refuses the key)
@@ -1047,6 +1125,9 @@ fn keep_secrets(d: &mut Destination, old: Option<&Destination>) -> Result<(), St
 
 async fn create(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut d): Json<Destination>) -> ApiResult<Json<Value>> {
     require(me.is_admin())?;
+    if core_destinations().is_some() {
+        return Err(bad("the destinations are set in Strata Core (Destinations › Network streams)"));
+    }
     let _one = WRITE.lock().unwrap();
     keep_secrets(&mut d, None).map_err(bad)?;
     d.validate().map_err(bad)?;
@@ -1061,6 +1142,9 @@ async fn create(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut 
 
 async fn update(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>, Json(mut d): Json<Destination>) -> ApiResult<Json<Value>> {
     require(me.is_admin())?;
+    if core_destinations().is_some() {
+        return Err(bad("the destinations are set in Strata Core (Destinations › Network streams)"));
+    }
     let _one = WRITE.lock().unwrap();
     let mut all = s.streams.list();
     let i = all.iter().position(|x| x.id == id).ok_or_else(|| not_found("destination"))?;
@@ -1075,6 +1159,9 @@ async fn update(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(i
 
 async fn remove(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
     require(me.is_admin())?;
+    if core_destinations().is_some() {
+        return Err(bad("the destinations are set in Strata Core (Destinations › Network streams)"));
+    }
     let _one = WRITE.lock().unwrap();
     let mut all = s.streams.list();
     let before = all.len();
