@@ -177,10 +177,23 @@ impl Recording {
     }
 }
 
-/// The source's key (`url`), and its network stream's relay when the Core gives one: recorded
-/// as it was sent.
+/// The source's key (`url`), and its network stream's relay when the Core gives one and no other
+/// program receives it: recorded as it was sent.
 pub fn relay_of(c: &RecorderConfig) -> Option<String> {
-    core().relay_of(c.url.trim())
+    let relay = core().relay_of(c.url.trim())?;
+    // A relay is received by one program only: another app (or another recorder of this source)
+    // has it already, the source is read in MXL instead.
+    let port: u16 = relay.rsplit(':').next()?.trim_end_matches('/').parse().ok()?;
+    match std::net::UdpSocket::bind(("127.0.0.1", port)) {
+        Ok(_) => Some(relay),
+        Err(_) => {
+            tracing::info!(
+                "{}: the Core's relay of this stream is received by another program, read in MXL",
+                c.name
+            );
+            None
+        }
+    }
 }
 
 /// Finds the source in the Core and waits for its picture (8 s; a source received on demand,
