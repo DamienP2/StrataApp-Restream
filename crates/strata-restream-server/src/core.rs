@@ -66,6 +66,10 @@ pub struct People {
 
 type Cached<T> = Option<(Instant, Arc<T>)>;
 
+/// L'en-tête qui nomme l'appli auprès du Core (ses quotas de sources s'appliquent alors).
+const APP_HEADER: &str = "X-Strata-App";
+
+
 #[derive(Default)]
 struct Cache {
     sources: Cached<SourceList>,
@@ -191,7 +195,7 @@ impl Core {
 
     pub fn get(&self, path: &str) -> Result<Value, String> {
         let url = format!("{}{path}", self.base);
-        Self::answer(path, self.agent.get(&url).call())
+        Self::answer(path, self.agent.get(&url).header(APP_HEADER, app_id()).call())
     }
 
     pub fn post(&self, path: &str, body: &Value) -> Result<Value, String> {
@@ -200,6 +204,7 @@ impl Core {
             path,
             self.agent
                 .post(&url)
+                .header(APP_HEADER, app_id())
                 .header("Content-Type", "application/json")
                 .send(body.to_string()),
         )
@@ -207,7 +212,7 @@ impl Core {
 
     pub fn delete(&self, path: &str) -> Result<Value, String> {
         let url = format!("{}{path}", self.base);
-        Self::answer(path, self.agent.delete(&url).call())
+        Self::answer(path, self.agent.delete(&url).header(APP_HEADER, app_id()).call())
     }
 
     /// Les sources du serveur (gardées 2 s).
