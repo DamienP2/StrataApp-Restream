@@ -318,12 +318,16 @@ pub fn encoder_args(
     };
     let gop = ((v.rate.0 as f64 / v.rate.1.max(1) as f64).round() as u32).clamp(1, 120);
     a.extend(s(&[
+        "-filter_threads",
+        "1",
         "-map",
         "0:v",
         "-vf",
         vf,
         "-c:v",
         "libx264",
+        "-threads",
+        &crate::util::encode_threads(),
         "-preset",
         "superfast",
     ]));

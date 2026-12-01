@@ -63,7 +63,7 @@ fn decoder_args(sh: &Shape, input: &str, picks: &Picks, ports: &[u16]) -> Vec<St
     let (w, h) = (sh.w, sh.h);
     let rate = format!("{}/{}", sh.rate.num, sh.rate.den);
     let s = crate::util::strs;
-    let mut a = s(&["-hide_banner", "-nostdin", "-nostats", "-loglevel", "error", "-dts_delta_threshold", "1", "-thread_queue_size", "4096", "-analyzeduration", "1000000", "-probesize", "3000000", "-f", "mpegts", "-i", input]);
+    let mut a = s(&["-hide_banner", "-nostdin", "-nostats", "-loglevel", "error", "-filter_threads", "2", "-dts_delta_threshold", "1", "-threads", &crate::util::threads(4), "-thread_queue_size", "4096", "-analyzeduration", "1000000", "-probesize", "3000000", "-f", "mpegts", "-i", input]);
     let tracks = picks.tracks();
     let sound = |port: u16| s(&["-f", "f32le", "-ar", "48000", "-ac", "2", &format!("tcp://127.0.0.1:{port}")]);
     let mut rest = tracks.iter().zip(ports);

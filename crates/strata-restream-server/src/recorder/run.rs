@@ -310,13 +310,13 @@ pub fn preview_args(preview_port: u16, run_dir: &Path, thumb: &Path, audio: bool
     let d = |p: &str| run_dir.join(p).to_string_lossy().into_owned();
     let s = crate::util::strs;
     // Its info lines too, tagged: what the picture and the sound show (black, frozen, silent).
-    let mut a = s(&["-hide_banner", "-nostdin", "-nostats", "-y", "-loglevel", "level+info", "-copyts", "-thread_queue_size", "4096", "-i"]);
+    let mut a = s(&["-hide_banner", "-nostdin", "-nostats", "-y", "-loglevel", "level+info", "-filter_threads", "2", "-copyts", "-threads", &crate::util::threads(4), "-thread_queue_size", "4096", "-i"]);
     // No timeout: it waits for the receiver, and is stopped with it.
     a.push(format!("udp://127.0.0.1:{preview_port}?fifo_size=250000&overrun_nonfatal=1&buffer_size=16777216"));
     // 1. Video: same frames, same timestamps, light; no look-ahead (the live a second or two
     // behind the source).
     let keyframes = "expr:if(isnan(prev_forced_t),1,gte(t,prev_forced_t+1))";
-    a.extend(s(&["-map", "0:v:0", "-vf", PREVIEW_VIDEO, "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-profile:v", "main", "-bf", "0", "-force_key_frames", keyframes, "-b:v", "1200k", "-maxrate", "1600k", "-bufsize", "2400k", "-an", "-f", "hls", "-hls_segment_type", "fmp4", "-hls_time", &PROXY_SEGMENT.to_string(), "-hls_list_size", "30", "-hls_flags", "+independent_segments", "-hls_fmp4_init_filename", "init.mp4", "-hls_segment_filename"]));
+    a.extend(s(&["-map", "0:v:0", "-vf", PREVIEW_VIDEO, "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-tune", "zerolatency", "-profile:v", "main", "-bf", "0", "-force_key_frames", keyframes, "-b:v", "1200k", "-maxrate", "1600k", "-bufsize", "2400k", "-an", "-f", "hls", "-hls_segment_type", "fmp4", "-hls_time", &PROXY_SEGMENT.to_string(), "-hls_list_size", "30", "-hls_flags", "+independent_segments", "-hls_fmp4_init_filename", "init.mp4", "-hls_segment_filename"]));
     a.push(d("video/p%08d.m4s"));
     a.push(d("video/index.m3u8"));
     // 2. Audio (first track, stereo).

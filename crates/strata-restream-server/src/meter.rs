@@ -1,7 +1,7 @@
 //! Streamer: the levels of a source's sound, every track and each of its channels (a mono track:
 //! one, a 5.1 track: six…), 10 times a second, for the Streamer's meters. Measured by an FFmpeg of
-//! its own on the source's relay, as long as the source is received: the last minute is always
-//! there (a page opened shows the levels at once, a source in segments too).
+//! its own on the source's relay, only while a page asks for them (and a few seconds after): a
+//! source nobody looks at costs nothing, and a page opened has its levels a second or two later.
 //!
 //! A measure is kept with its timestamp, the source's own (the recording's and the preview's): the
 //! page asks for those of the frame it shows, by that timestamp. The same moment, whatever the
@@ -29,36 +29,38 @@ pub struct Meters {
 
 struct Meter {
     peaks: Mutex<Peaks>,
+    /// When the levels were last asked for (ms): measured as long as it is recent.
+    asked: std::sync::atomic::AtomicI64,
+}
+
+/// Levels not asked for this long (ms): the measure stops.
+const IDLE_MS: i64 = 15_000;
+
+impl Meter {
+    fn idle(&self) -> bool {
+        crate::util::now_ms() - self.asked.load(std::sync::atomic::Ordering::Relaxed) > IDLE_MS
+    }
 }
 
 impl Meters {
-    /// The meters, one for each source received (looked at every few seconds).
+    /// The meters: none until a page asks for a source's levels.
     pub fn new(recorders: Arc<Manager>) -> Arc<Meters> {
-        let m = Arc::new(Meters { recorders, all: Mutex::new(HashMap::new()) });
-        let me = m.clone();
-        tokio::spawn(async move {
-            loop {
-                for rec in me.recorders.recs() {
-                    if rec.flowing() {
-                        me.meter(&rec.id);
-                    }
-                }
-                tokio::time::sleep(Duration::from_secs(3)).await;
-            }
-        });
-        m
+        Arc::new(Meters { recorders, all: Mutex::new(HashMap::new()) })
     }
 
     /// A source's meter (made if it has none).
     fn meter(self: &Arc<Self>, source: &str) -> Arc<Meter> {
         let mut all = self.all.lock().unwrap();
-        all.entry(source.to_string())
+        let m = all
+            .entry(source.to_string())
             .or_insert_with(|| {
-                let m = Arc::new(Meter { peaks: Mutex::new(Peaks::default()) });
+                let m = Arc::new(Meter { peaks: Mutex::new(Peaks::default()), asked: crate::util::now_ms().into() });
                 tokio::spawn(self.clone().measure(source.to_string(), m.clone()));
                 m
             })
-            .clone()
+            .clone();
+        m.asked.store(crate::util::now_ms(), std::sync::atomic::Ordering::Relaxed);
+        m
     }
 
     /// The peaks of each of the source's `tracks` tracks, each of its channels (dB, -90: silence;
@@ -70,10 +72,13 @@ impl Meters {
         (0..tracks).map(|k| p.read(k, t)).collect()
     }
 
-    /// Measures as long as the source is there: an FFmpeg on its relay, made again when it stops
-    /// or when a track begins to send.
+    /// Measures as long as the source is there and its levels are asked for: an FFmpeg on its
+    /// relay, made again when it stops or when a track begins to send.
     async fn measure(self: Arc<Self>, source: String, m: Arc<Meter>) {
         loop {
+            if m.idle() {
+                break;
+            }
             let Some(rec) = self.recorders.get(&source) else { break };
             if !rec.flowing() {
                 tokio::time::sleep(Duration::from_secs(1)).await;
@@ -108,6 +113,10 @@ impl Meters {
                     _ = child.wait() => break,
                     _ = look.tick() => {
                         looks += 1;
+                        // Nobody looks at the levels any more.
+                        if m.idle() {
+                            break;
+                        }
                         // A track that sent nothing sends now: again, with it.
                         let more = looks.is_multiple_of(5) && matches!((&picks, watch.picks(if segments { 30_000 } else { 2_000 })), (Picks::Known { tracks: a, .. }, Some(Picks::Known { tracks: b, .. })) if b.iter().any(|t| !a.contains(t)));
                         if more {
@@ -139,7 +148,8 @@ impl Meters {
 fn meter_args(picks: &Picks, port: u16, segments: bool) -> Vec<String> {
     let s = crate::util::strs;
     let wait = if segments { 30_000_000 } else { 5_000_000 };
-    let mut a = s(&["-hide_banner", "-nostdin", "-nostats", "-loglevel", "info", "-copyts", "-thread_queue_size", "4096", "-analyzeduration", "300000", "-probesize", "1000000", "-f", "mpegts", "-i"]);
+    // One thread: sound only, and FFmpeg would otherwise open one per core.
+    let mut a = s(&["-hide_banner", "-nostdin", "-nostats", "-loglevel", "info", "-threads", "1", "-filter_threads", "1", "-copyts", "-thread_queue_size", "4096", "-analyzeduration", "300000", "-probesize", "1000000", "-f", "mpegts", "-i"]);
     a.push(format!("udp://127.0.0.1:{port}?fifo_size=250000&overrun_nonfatal=1&buffer_size=16777216&timeout={wait}"));
     for (k, spec) in picks.tracks() {
         a.extend(s(&["-map", &spec, "-vn", "-af"]));
