@@ -306,6 +306,59 @@ const PREVIEW_VIDEO: &str = "yadif=deint=interlaced,scale=-2:'min(540,ih)',forma
 /// Its sound: in step (see `AUDIO_SYNC`), and watched (silence).
 const PREVIEW_AUDIO: &str = "aresample=async=1:min_hard_comp=0.1,silencedetect=n=-60dB:d=2";
 
+/// The preview of a source the Core encodes: the Core makes it with the source's relay (the same
+/// pictures at the same timestamps, a key frame every second), and it is copied here into the
+/// proxy's fragments. Nothing is decoded nor encoded: what the picture and the sound show (black,
+/// frozen, silent) is watched by the Core, and the card's still is the Core's.
+pub fn preview_copy_args(proxy: &str, run_dir: &Path, audio: bool, extra_audio: u32) -> Vec<String> {
+    let d = |p: &str| run_dir.join(p).to_string_lossy().into_owned();
+    let s = crate::util::strs;
+    let mut a = s(&["-hide_banner", "-nostdin", "-nostats", "-y", "-loglevel", "level+warning", "-copyts", "-thread_queue_size", "4096", "-f", "mpegts", "-i"]);
+    a.push(format!("{proxy}?timeout=5000000"));
+    let hls = |a: &mut Vec<String>, dir: &str| {
+        a.extend(s(&["-f", "hls", "-hls_segment_type", "fmp4", "-hls_time", &PROXY_SEGMENT.to_string(), "-hls_list_size", "30", "-hls_flags", "+independent_segments", "-hls_fmp4_init_filename", "init.mp4", "-hls_segment_filename"]));
+        a.push(d(&format!("{dir}/p%08d.m4s")));
+        a.push(d(&format!("{dir}/index.m3u8")));
+    };
+    a.extend(s(&["-map", "0:v:0", "-c:v", "copy", "-an"]));
+    hls(&mut a, "video");
+    if audio {
+        for k in 0..=extra_audio.min(super::PREVIEW_EXTRA) {
+            // A track the source does not have is left out (`?`), the others go on.
+            // AAC in ADTS (the Core's MPEG-TS) repacked for MP4 fragments.
+            a.extend(s(&["-map", &format!("0:a:{k}?"), "-vn", "-c:a", "copy", "-bsf:a", "aac_adtstoasc"]));
+            hls(&mut a, &if k == 0 { "audio".to_string() } else { format!("audio{k}") });
+        }
+    }
+    a
+}
+
+/// Asks the Core what a source shows (every 2 s) while its preview is the Core's. Stops when dropped.
+struct CoreWatch(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for CoreWatch {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+impl CoreWatch {
+    fn start(key: String, rec: Arc<Rec>) -> CoreWatch {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let done = stop.clone();
+        tokio::spawn(async move {
+            while !done.load(Ordering::Relaxed) {
+                let k = key.clone();
+                if let Ok(Some((black, frozen, silent))) = tokio::task::spawn_blocking(move || crate::core::core().content_of(&k)).await {
+                    rec.content.lock().unwrap().set(black, frozen, silent, super::now_ms());
+                }
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        });
+        CoreWatch(stop)
+    }
+}
+
 pub fn preview_args(preview_port: u16, run_dir: &Path, thumb: &Path, audio: bool, extra_audio: u32) -> Vec<String> {
     let d = |p: &str| run_dir.join(p).to_string_lossy().into_owned();
     let s = crate::util::strs;
@@ -431,14 +484,18 @@ async fn record_once(m: &Arc<Manager>, rec: &Arc<Rec>, cfg: &RecorderConfig, cfg
         None
     };
     // A source of the Core: its network stream as it was sent (the relay), when the Core gives it.
-    let relay = if cfg.protocol == Protocol::Core {
+    // Its preview too, when the Core encodes the source: copied, not made again from the recording.
+    let (relay, proxy) = if cfg.protocol == Protocol::Core {
         let c = cfg.clone();
-        tokio::task::spawn_blocking(move || super::core_in::relay_of(&c))
-            .await
-            .ok()
-            .flatten()
+        tokio::task::spawn_blocking(move || {
+            let relay = super::core_in::relay_of(&c);
+            let proxy = relay.as_ref().and_then(|_| crate::core::core().proxy_of(c.url.trim()));
+            (relay, proxy)
+        })
+        .await
+        .unwrap_or((None, None))
     } else {
-        None
+        (None, None)
     };
     let base = m.recordings_dir().join(&rec.id);
     *rec.dir.lock().unwrap() = base.clone();
@@ -564,7 +621,12 @@ async fn record_once(m: &Arc<Manager>, rec: &Arc<Rec>, cfg: &RecorderConfig, cfg
     for k in 1..=extra_audio {
         let _ = std::fs::create_dir_all(run_dir.join(format!("audio{k}")));
     }
-    let preview_args = preview_args(port, &run_dir, &base.join("thumb.jpg"), audio, extra_audio);
+    let preview_args = match &proxy {
+        Some(p) => preview_copy_args(p, &run_dir, audio, extra_audio),
+        None => preview_args(port, &run_dir, &base.join("thumb.jpg"), audio, extra_audio),
+    };
+    // What the picture and the sound show: said by the Core, which watches them on its preview.
+    let _core_watch = proxy.as_ref().map(|_| CoreWatch::start(cfg.url.trim().to_string(), rec.clone()));
     tracing::debug!("{}: ffmpeg {}", cfg.name, args.join(" "));
     tracing::debug!("{}: preview: ffmpeg {}", cfg.name, preview_args.join(" "));
     // The preview first: it listens before the receiver sends. A little lower priority: when the
@@ -1468,6 +1530,17 @@ pub fn probe(ffmpeg: &str, file: &Path) -> Option<MediaInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_preview_made_by_the_core_is_only_copied() {
+        let a = preview_copy_args("tcp://127.0.0.1:21001", Path::new("/r"), true, 1).join(" ");
+        assert!(a.contains("-copyts -thread_queue_size 4096 -f mpegts -i tcp://127.0.0.1:21001?timeout=5000000 -map 0:v:0 -c:v copy -an -f hls"), "{a}");
+        // Its sound tracks too, repacked for MP4 fragments; nothing is decoded, nothing encoded.
+        assert!(a.contains("-map 0:a:0? -vn -c:a copy -bsf:a aac_adtstoasc") && a.contains("/r/audio/index.m3u8") && a.contains("-map 0:a:1?") && a.ends_with("/r/audio1/index.m3u8"), "{a}");
+        assert!(!a.contains("libx264") && !a.contains("-vf") && !a.contains("-af"), "{a}");
+        // No sound wanted: the picture alone.
+        assert!(!preview_copy_args("tcp://127.0.0.1:21001", Path::new("/r"), false, 0).join(" ").contains("0:a"));
+    }
 
     fn cfg(protocol: Protocol) -> RecorderConfig {
         RecorderConfig {

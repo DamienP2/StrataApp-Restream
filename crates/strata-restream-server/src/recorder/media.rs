@@ -408,6 +408,15 @@ async fn live_picture(State(s): State<Shared>, CurrentUser(me): CurrentUser, Url
 async fn thumb(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<Response> {
     require(sees(&me, &id))?;
     let rec = s.recorders.get(&id).ok_or_else(|| not_found("recorder"))?;
+    // A source of the Core: the Core's own picture of it (shared by all, always the latest); a
+    // preview copied from the Core writes no still here.
+    let c = rec.config();
+    if c.protocol == super::Protocol::Core {
+        let path = format!("/api/sources/preview.jpg?source={}", crate::core::encode(&c.url));
+        if let Ok(Ok(data)) = tokio::task::spawn_blocking(move || crate::core::core().image(&path)).await {
+            return Ok(file_response(data, "image/jpeg", "no-cache"));
+        }
+    }
     let path = rec.dir.lock().unwrap().join("thumb.jpg");
     let data = tokio::fs::read(path).await.map_err(|_| not_found("image"))?;
     Ok(file_response(data, "image/jpeg", "no-cache"))

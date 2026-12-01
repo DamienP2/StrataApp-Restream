@@ -32,6 +32,8 @@ pub struct Source {
     /// Son flux encodé servi par le Core à toutes les applis (`tcp://127.0.0.1:<port>`, MPEG-TS) :
     /// le flux d'origine d'un flux réseau, sinon le H.264 que le Core encode une fois pour toutes.
     pub relay: Option<String>,
+    /// L'aperçu 540p de ce relais, quand le Core encode la source : mêmes images, mêmes instants.
+    pub proxy: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -322,6 +324,20 @@ impl Core {
         let id = key.strip_prefix("stream-in/")?;
         let shared = self.shared().ok()?;
         shared["streams"]["inputs"].as_array()?.iter().find(|i| i["id"].as_str() == Some(id))?["relay"].as_str().map(str::to_string)
+    }
+
+    /// L'aperçu que le Core encode avec le relais d'une source (`tcp://127.0.0.1:<port>`, en TS) :
+    /// recopié ici à côté de l'enregistrement, au lieu de décoder celui-ci pour en refaire un.
+    pub fn proxy_of(&self, key: &str) -> Option<String> {
+        self.sources().ok()?.sources.iter().find(|s| s.key == key)?.proxy.clone()
+    }
+
+    /// Ce que le Core voit et entend d'une source dont il encode le relais (noire, figée, muette),
+    /// en ce moment ; None : il ne l'encode pas.
+    pub fn content_of(&self, key: &str) -> Option<(bool, bool, bool)> {
+        let st = self.status(key).ok()?;
+        let r = st.get("relayStatus")?;
+        (r["state"].as_str() == Some("running")).then(|| (r["black"].as_bool().unwrap_or(false), r["frozen"].as_bool().unwrap_or(false), r["silent"].as_bool().unwrap_or(false)))
     }
 
     /// Une alerte au Core (`active: false` : elle est finie).

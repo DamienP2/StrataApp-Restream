@@ -414,6 +414,17 @@ pub struct Content {
 pub const CONTENT_SAY_MS: i64 = 10_000;
 
 impl Content {
+    /// What the Core says of a source whose preview it makes (black, frozen, silent, now).
+    pub fn set(&mut self, black: bool, frozen: bool, silent: bool, now: i64) {
+        for (slot, on) in [(&mut self.black, black), (&mut self.frozen, frozen), (&mut self.silent, silent)] {
+            if on {
+                slot.get_or_insert(now);
+            } else {
+                *slot = None;
+            }
+        }
+    }
+
     /// A line of the preview's FFmpeg: a black picture, a frozen one or silence starting or ending.
     /// True when it was one.
     pub fn read(&mut self, line: &str, now: i64) -> bool {
