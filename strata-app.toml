@@ -37,4 +37,4 @@ group = "Streamer"
 name = "Lancer et arrêter les lives des autres"
 
 [scopes]
-sources = true
+app_sources = true
