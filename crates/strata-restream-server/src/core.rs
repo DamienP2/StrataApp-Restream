@@ -29,6 +29,9 @@ pub struct Source {
     pub on_demand: bool,
     /// Le logo donné dans le Core (`data:image/…;base64,…`).
     pub logo: Option<String>,
+    /// Son flux encodé servi par le Core à toutes les applis (`tcp://127.0.0.1:<port>`, MPEG-TS) :
+    /// le flux d'origine d'un flux réseau, sinon le H.264 que le Core encode une fois pour toutes.
+    pub relay: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -308,17 +311,17 @@ impl Core {
         Ok(v)
     }
 
-    /// Le flux d'origine d'un flux réseau reçu par le Core (`udp://127.0.0.1:<port>`, en TS), s'il
-    /// le remet en local.
+    /// Le flux encodé d'une source, servi par le Core (`tcp://127.0.0.1:<port>`, en TS) : celui
+    /// d'origine d'un flux réseau, ou le H.264 que le Core encode une fois pour toutes les applis
+    /// (entrée SDI, ST 2110, NDI, mire). Pris tel quel : rien n'est décodé ni encodé ici.
     pub fn relay_of(&self, key: &str) -> Option<String> {
+        if let Some(r) = self.sources().ok().and_then(|l| l.sources.iter().find(|s| s.key == key).and_then(|s| s.relay.clone())) {
+            return Some(r);
+        }
+        // Un Core d'avant les relais des sources : seuls les flux réseau en ont un.
         let id = key.strip_prefix("stream-in/")?;
         let shared = self.shared().ok()?;
-        shared["streams"]["inputs"]
-            .as_array()?
-            .iter()
-            .find(|i| i["id"].as_str() == Some(id))?["relay"]
-            .as_str()
-            .map(str::to_string)
+        shared["streams"]["inputs"].as_array()?.iter().find(|i| i["id"].as_str() == Some(id))?["relay"].as_str().map(str::to_string)
     }
 
     /// Une alerte au Core (`active: false` : elle est finie).
