@@ -816,6 +816,9 @@ pub struct Manager {
     pub limits: Mutex<Limits>,
     pub events: Events,
     recs: Mutex<Vec<Arc<Rec>>>,
+    /// The sources of the Core turned off there (or gone): kept here (their settings, their
+    /// clips) but shown nowhere until they come back.
+    gone: Mutex<std::collections::HashSet<String>>,
     pub pins: Mutex<Vec<Pin>>,
     pub ffmpeg: String,
     /// Limits the frame grabs running at once.
@@ -856,6 +859,7 @@ impl Manager {
             limits: Mutex::new(Limits::from(cfg, data_dir)),
             events,
             recs: Mutex::new(Vec::new()),
+            gone: Mutex::new(Default::default()),
             pins: Mutex::new(Vec::new()),
             ffmpeg: ffmpeg_path(),
             grabs: tokio::sync::Semaphore::new(4),
@@ -1131,6 +1135,12 @@ impl Manager {
         self.recs.lock().unwrap().clone()
     }
 
+    /// The sources shown: all but those turned off in the Core.
+    pub fn shown(&self) -> Vec<Arc<Rec>> {
+        let gone = self.gone.lock().unwrap().clone();
+        self.recs().into_iter().filter(|r| !gone.contains(&r.id)).collect()
+    }
+
     pub fn get(&self, id: &str) -> Option<Arc<Rec>> {
         self.recs.lock().unwrap().iter().find(|r| r.id == id).cloned()
     }
@@ -1367,7 +1377,24 @@ impl Manager {
                 }
             }
         }
-        if added || renamed {
+        // The Core lists only its sources that are on: the others are hidden here.
+        let present: std::collections::HashSet<&str> = list.sources.iter().map(|s| s.key.as_str()).collect();
+        let gone: std::collections::HashSet<String> = self
+            .recs()
+            .into_iter()
+            .filter(|r| {
+                let c = r.config();
+                c.protocol == Protocol::Core && !present.contains(c.url.as_str())
+            })
+            .map(|r| r.id.clone())
+            .collect();
+        let hidden_changed = {
+            let mut g = self.gone.lock().unwrap();
+            let changed = *g != gone;
+            *g = gone;
+            changed
+        };
+        if added || renamed || hidden_changed {
             if let Err(e) = self.save() {
                 tracing::warn!("recorders.json: {e}");
             }
@@ -1481,7 +1508,7 @@ impl Manager {
     /// publishes to).
     pub fn list_json(&self, admin: bool) -> Value {
         Value::Array(
-            self.recs()
+            self.shown()
                 .iter()
                 .map(|r| {
                     let mut v = r.config().public();
@@ -1499,7 +1526,7 @@ impl Manager {
     }
 
     pub fn status_json(&self) -> Value {
-        Value::Array(self.recs().iter().map(|r| serde_json::to_value(&*r.status.lock().unwrap()).unwrap_or_default()).collect())
+        Value::Array(self.shown().iter().map(|r| serde_json::to_value(&*r.status.lock().unwrap()).unwrap_or_default()).collect())
     }
 
     /// Removes what is older than the loop (except pinned segments); a test pattern keeps only

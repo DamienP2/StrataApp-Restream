@@ -38,7 +38,7 @@ pub fn start(data_dir: std::path::PathBuf, recorders: Arc<Manager>, streams: Arc
             let mut once: Vec<Seen> = Vec::new();
 
             // The sources that should be received.
-            for r in recorders.recs() {
+            for r in recorders.shown() {
                 let c = r.config();
                 let st = r.status.lock().unwrap().clone();
                 let wanted = c.enabled
