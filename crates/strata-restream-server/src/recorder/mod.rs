@@ -1285,9 +1285,10 @@ impl Manager {
                 return true;
             }
             // A source of the Core: always there (the Core writes it all the time), so received
-            // all the time here too: chosen in the Streamer, it shows at once.
+            // all the time here too: chosen in the Streamer, it shows at once. Not one the Core no
+            // longer gives this app (off there, or out of its Access): hidden, so never received.
             if r.config().protocol == Protocol::Core {
-                return true;
+                return !self.gone.lock().unwrap().contains(id);
             }
             // Otherwise while the Streamer shows it.
             if now - r.demand.load(std::sync::atomic::Ordering::Relaxed) < DEMAND_MS {
