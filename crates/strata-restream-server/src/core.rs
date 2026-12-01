@@ -27,6 +27,8 @@ pub struct Source {
     pub data: Option<String>,
     /// Reçue par le Core seulement quand on la regarde (NDI, AES67).
     pub on_demand: bool,
+    /// Le logo donné dans le Core (`data:image/…;base64,…`).
+    pub logo: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -208,6 +210,20 @@ impl Core {
                 .header("Content-Type", "application/json")
                 .send(body.to_string()),
         )
+    }
+
+    /// Une image du Core (l'aperçu d'une source).
+    pub fn image(&self, path: &str) -> Result<Vec<u8>, String> {
+        let url = format!("{}{path}", self.base);
+        let mut res = self.agent.get(&url).header(APP_HEADER, app_id()).call().map_err(|e| format!("Core {path}: {e}"))?;
+        if !res.status().is_success() {
+            return Err(format!("Core {path}: {}", res.status()));
+        }
+        res.body_mut()
+            .with_config()
+            .limit(4 << 20)
+            .read_to_vec()
+            .map_err(|e| format!("Core {path}: {e}"))
     }
 
     pub fn delete(&self, path: &str) -> Result<Value, String> {

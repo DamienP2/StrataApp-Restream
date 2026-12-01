@@ -42,6 +42,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/schedules/occurrences", get(occurrences))
         .route("/api/schedules/{id}", axum::routing::put(put_slot_id).delete(delete_slot))
         .route("/api/recorders/{id}/thumb.jpg", get(thumb))
+        .route("/api/recorders/{id}/live.jpg", get(live_picture))
         .route("/api/recorders/{id}/media", get(media))
         .route("/api/recorders/{id}/coverage", get(coverage))
         .route("/api/recorders/{id}/frame.jpg", get(frame))
@@ -127,6 +128,7 @@ async fn logo_put(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath
     require(me.is_admin())?;
     s.recorders.get(&id).ok_or_else(|| not_found("recorder"))?;
     super::logo::save(s.recorders.data_dir(), &id, &body).map_err(bad)?;
+    super::logo::set_here(s.recorders.data_dir(), &id);
     s.recorders.list_changed();
     Ok(StatusCode::NO_CONTENT)
 }
@@ -142,6 +144,7 @@ async fn logo_url(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath
     s.recorders.get(&id).ok_or_else(|| not_found("recorder"))?;
     let bytes = tokio::task::spawn_blocking(move || super::logo::fetch(&b.url)).await.map_err(internal)?.map_err(bad)?;
     super::logo::save(s.recorders.data_dir(), &id, &bytes).map_err(bad)?;
+    super::logo::set_here(s.recorders.data_dir(), &id);
     s.recorders.list_changed();
     Ok(StatusCode::NO_CONTENT)
 }
@@ -150,6 +153,7 @@ async fn logo_delete(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlP
     require(me.is_admin())?;
     s.recorders.get(&id).ok_or_else(|| not_found("recorder"))?;
     super::logo::remove(s.recorders.data_dir(), &id);
+    super::logo::set_here(s.recorders.data_dir(), &id);
     s.recorders.list_changed();
     Ok(StatusCode::NO_CONTENT)
 }
@@ -385,6 +389,20 @@ fn file_response(data: Vec<u8>, mime: &'static str, cache: &'static str) -> Resp
     r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
     r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     r
+}
+
+/// The picture of a source of the Core now, received here or not (its line among the sources, the
+/// preview while the player starts): the Core's shared preview.
+async fn live_picture(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<Response> {
+    require(sees(&me, &id))?;
+    let rec = s.recorders.get(&id).ok_or_else(|| not_found("recorder"))?;
+    let c = rec.config();
+    if c.protocol != super::Protocol::Core {
+        return Err(not_found("image"));
+    }
+    let path = format!("/api/sources/preview.jpg?source={}", crate::core::encode(&c.url));
+    let jpeg = tokio::task::spawn_blocking(move || crate::core::core().image(&path)).await.map_err(internal)?.map_err(|_| not_found("image"))?;
+    Ok(file_response(jpeg, "image/jpeg", "no-store"))
 }
 
 async fn thumb(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<Response> {

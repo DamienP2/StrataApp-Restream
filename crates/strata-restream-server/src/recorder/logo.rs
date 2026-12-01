@@ -56,6 +56,22 @@ pub fn remove(data_dir: &Path, id: &str) {
     }
 }
 
+/// A recorder deleted: its logo and what we knew of the Core's.
+pub fn forget(data_dir: &Path, id: &str) {
+    remove(data_dir, id);
+    for p in ["core", "here"].iter().filter_map(|e| file(data_dir, id, e)) {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+/// A logo set (or removed) here, by hand: the Core's no longer takes its place until it changes.
+pub fn set_here(data_dir: &Path, id: &str) {
+    if let Some(here) = file(data_dir, id, "here") {
+        let _ = std::fs::create_dir_all(dir(data_dir));
+        let _ = crate::paths::write_atomic(&here, b"1", false);
+    }
+}
+
 pub fn save(data_dir: &Path, id: &str, bytes: &[u8]) -> Result<(), String> {
     if bytes.len() > MAX {
         return Err("the logo is 2 MB at most".into());
@@ -65,6 +81,44 @@ pub fn save(data_dir: &Path, id: &str, bytes: &[u8]) -> Result<(), String> {
     std::fs::create_dir_all(dir(data_dir)).map_err(|e| e.to_string())?;
     remove(data_dir, id);
     crate::paths::write_atomic(&path, bytes, false).map_err(|e| e.to_string())
+}
+
+/// The logo given to the source in the Core (`data:image/…;base64,…`), taken as the recorder's
+/// when it changes in the Core (the Core wins then); removed with the Core's, unless one was set
+/// here since. `<id>.core` keeps what the Core last gave, `<id>.here` marks a logo set here.
+/// True when the recorder's logo changed.
+pub fn from_core(data_dir: &Path, id: &str, logo: Option<&str>) -> bool {
+    use base64::Engine;
+    use std::hash::{Hash, Hasher};
+    let (Some(mark), Some(here)) = (file(data_dir, id, "core"), file(data_dir, id, "here")) else { return false };
+    let logo = logo.filter(|l| !l.is_empty());
+    let now = logo.map_or_else(
+        || "-".to_string(),
+        |l| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            l.hash(&mut h);
+            format!("{:016x}", h.finish())
+        },
+    );
+    let had = std::fs::read_to_string(&mark).ok();
+    if had.as_deref() == Some(now.as_str()) {
+        return false;
+    }
+    let _ = std::fs::create_dir_all(dir(data_dir));
+    let _ = crate::paths::write_atomic(&mark, now.as_bytes(), false);
+    match logo {
+        Some(l) => {
+            let Some(bytes) = l.split_once(";base64,").and_then(|(_, b)| base64::engine::general_purpose::STANDARD.decode(b).ok()) else { return false };
+            let _ = std::fs::remove_file(&here);
+            save(data_dir, id, &bytes).is_ok()
+        }
+        // The Core's logo removed: so is the one it gave (not one set here).
+        None if had.is_some_and(|h| h != "-") && !here.is_file() => {
+            remove(data_dir, id);
+            true
+        }
+        None => false,
+    }
 }
 
 /// Not an address of this machine, nor the cloud's metadata (link-local): a logo comes from the web.
@@ -145,5 +199,34 @@ mod tests {
         assert!(file(d, "..", "jpg").is_none());
         assert!(file(d, "", "jpg").is_none());
         assert_eq!(file(d, "0a1b2c3d4e5f", "png"), Some(PathBuf::from("/data/logos/0a1b2c3d4e5f.png")));
+    }
+}
+
+#[cfg(test)]
+mod core_logo {
+    use super::*;
+
+    const RED: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+
+    #[test]
+    fn the_core_logo_is_taken_but_one_set_here_stays() {
+        let d = std::env::temp_dir().join(format!("restream-logo-{}", crate::api::new_id()));
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(!from_core(&d, "r1", None), "no logo in the Core: nothing to do");
+        assert!(from_core(&d, "r1", Some(RED)));
+        assert!(find(&d, "r1").is_some());
+        assert!(!from_core(&d, "r1", Some(RED)), "the same logo again: left alone");
+        // Removed in the Core: the one it gave goes too.
+        assert!(from_core(&d, "r1", None));
+        assert!(find(&d, "r1").is_none());
+        // A logo set here stays when the Core has none, until the Core gives one.
+        assert!(from_core(&d, "r2", Some(RED)));
+        save(&d, "r2", &std::fs::read(find(&d, "r2").unwrap().0).unwrap()).unwrap();
+        set_here(&d, "r2");
+        assert!(!from_core(&d, "r2", None));
+        assert!(find(&d, "r2").is_some());
+        forget(&d, "r2");
+        assert!(std::fs::read_dir(d.join("logos")).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with("r2.")));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

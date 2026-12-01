@@ -841,6 +841,13 @@ pub struct Manager {
     programmed: Mutex<std::collections::HashMap<String, Vec<(f64, f64)>>>,
 }
 
+/// A source of the Core taken here: what the server receives, with a picture (SDI inputs, ST 2110,
+/// NDI, network streams, test patterns); not its outputs (SDI outputs, destinations), nor the flows
+/// the apps write.
+fn wanted(s: &crate::core::Source, own: &str) -> bool {
+    s.video.is_some() && s.way == "in" && !s.key.contains(own)
+}
+
 impl Manager {
     pub fn start(data_dir: &Path, cfg: &ServerConfig, events: Events) -> Arc<Self> {
         let m = Arc::new(Manager {
@@ -1342,7 +1349,7 @@ impl Manager {
     pub fn sync_core(self: &Arc<Self>, list: &crate::core::SourceList, own: &str) {
         let mut added = false;
         let mut renamed = false;
-        for src in list.sources.iter().filter(|s| s.video.is_some() && !s.key.contains(own)) {
+        for src in list.sources.iter().filter(|s| wanted(s, own)) {
             let label = src.label.trim();
             match self.recs().into_iter().find(|r| {
                 let c = r.config();
@@ -1357,6 +1364,7 @@ impl Manager {
                         }
                         false
                     });
+                    renamed |= logo::from_core(&self.data_dir, &r.id, src.logo.as_deref());
                 }
                 None => {
                     let Ok(mut c) = serde_json::from_value::<RecorderConfig>(json!({
@@ -1371,6 +1379,7 @@ impl Manager {
                     // Received only to be shown or sent: the shortest loop (the Streamer's buffer).
                     c.loop_hours = 1;
                     c.normalize();
+                    logo::from_core(&self.data_dir, &c.id, src.logo.as_deref());
                     tracing::info!("{}: a new source of the Core ({})", c.name, src.key);
                     self.add(c);
                     added = true;
@@ -1378,7 +1387,7 @@ impl Manager {
             }
         }
         // The Core lists only its sources that are on: the others are hidden here.
-        let present: std::collections::HashSet<&str> = list.sources.iter().map(|s| s.key.as_str()).collect();
+        let present: std::collections::HashSet<&str> = list.sources.iter().filter(|s| wanted(s, own)).map(|s| s.key.as_str()).collect();
         let gone: std::collections::HashSet<String> = self
             .recs()
             .into_iter()
@@ -1467,7 +1476,7 @@ impl Manager {
         let _ = std::fs::remove_file(epg::path(&self.data_dir, id));
         let _ = std::fs::remove_file(epg::found_path(&self.data_dir, id));
         core_in::remove_fifos(&self.data_dir, id);
-        logo::remove(&self.data_dir, id);
+        logo::forget(&self.data_dir, id);
         self.schedules.delete_recorder(id);
         let name = rec.config().name;
         let _ = tokio::task::spawn_blocking(move || {

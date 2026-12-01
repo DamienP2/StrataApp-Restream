@@ -28,7 +28,97 @@ function useTick(ms: number) {
   return n;
 }
 
+/** The picture of a source now: the Core's (any source of the Core, received here or not),
+ * else what it records here; refreshed every `ms`. */
+function usePicture(rec: Recorder | undefined, live: boolean, ms: number) {
+  const [n, setN] = useState(0);
+  const [ok, setOk] = useState(true);
+  const core = rec?.protocol === 'core';
+  useEffect(() => setOk(true), [rec?.id, live]);
+  useEffect(() => {
+    if (!rec || (!core && !live)) return;
+    const i = setInterval(() => {
+      setN((x) => x + 1);
+      setOk(true);
+    }, ms);
+    return () => clearInterval(i);
+  }, [rec, core, live, ms]);
+  if (!rec || !ok || (!core && !live)) return { src: null as string | null, onError: () => setOk(false) };
+  return { src: `/api/recorders/${rec.id}/${core ? 'live' : 'thumb'}.jpg?v=${n}`, onError: () => setOk(false) };
+}
+
+/** The source chosen, large, at the top (as the Control Room of LiveCut): its picture now, its
+ * name and format, how many destinations it goes to. */
+function Chosen({ rec, air }: { rec: Recorder; air: number }) {
+  const st = useApp((s) => s.status[rec.id]);
+  const live = st?.state === 'recording';
+  const pic = usePicture(rec, live, 1000);
+  const m = st?.media;
+  const rate = m && m.fpsDen ? Math.round((m.fpsNum / m.fpsDen) * (m.interlaced ? 2 : 1) * 100) / 100 : 0;
+  const fmt = m ? `${m.height}${m.interlaced ? 'i' : 'p'}${rate}` : '';
+  return (
+    <div className="cr-sel rs-sel">
+      <div className="cr-sel-pic">
+        {pic.src ? <img src={pic.src} alt="" onError={pic.onError} /> : <div className="sc-pic lost" />}
+        {air > 0 && (
+          <span className="cr-sel-rec">
+            <span className="sc-rec" /> LIVE · {air}
+          </span>
+        )}
+        {st?.state === 'nosignal' && <span className="cr-sel-msg">{t('No signal')}</span>}
+      </div>
+      <div className="cr-sel-name">
+        <RecLogo rec={rec} size="sm" />
+        <b title={rec.name}>{rec.name}</b>
+        {fmt && <span className="mono">{fmt}</span>}
+      </div>
+    </div>
+  );
+}
+
+/** A source in the list: its picture now, its logo and name, on air or its state. */
+function Line({ rec, on, air, onPick }: { rec: Recorder; on: boolean; air: number; onPick: () => void }) {
+  const st = useApp((s) => s.status[rec.id]);
+  const live = st?.state === 'recording';
+  const pic = usePicture(rec, live, 10_000);
+  const s = st?.state ?? 'off';
+  const dot = live ? 'ok' : s === 'nosignal' || s === 'starting' ? 'warn' : s === 'error' ? 'bad' : '';
+  return (
+    <div className={`rs-src${on ? ' on' : ''}`} onClick={onPick}>
+      <span className="rs-src-pic">{pic.src ? <img src={pic.src} alt="" loading="lazy" onError={pic.onError} /> : null}</span>
+      <span className="rs-src-name">
+        <RecLogo rec={rec} size="sm" />
+        <b title={rec.name}>{rec.name}</b>
+      </span>
+      {air > 0 ? <span className="rs-src-air">LIVE {air}</span> : <span className={`sc-grp-dot ${dot}`} />}
+    </div>
+  );
+}
+
+/** The Streamer's sources: the one chosen, large; then all, by name. */
+function StreamSources({ current, base, onAir }: { current?: string; base: string; onAir?: (r: Recorder) => number }) {
+  const recorders = useApp((s) => s.recorders);
+  const list = [...recorders].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+  const chosen = recorders.find((r) => r.id === current);
+  return (
+    <aside className="lib-nav sc-grp-nav rs-nav">
+      {chosen && <Chosen rec={chosen} air={onAir?.(chosen) ?? 0} />}
+      <div className="rs-src-list">
+        {list.length === 0 && <div className="sc-grp-empty">{t('No source')}</div>}
+        {list.map((r) => (
+          <Line key={r.id} rec={r} on={r.id === current} air={onAir?.(r) ?? 0} onPick={() => void navigate(`${base}/${r.id}`)} />
+        ))}
+      </div>
+    </aside>
+  );
+}
+
 export function SourceGroups({ kind, current, base, onAir }: { kind: 'extract' | 'stream'; current?: string; base: string; onAir?: (r: Recorder) => number }) {
+  if (kind === 'stream') return <StreamSources current={current} base={base} onAir={onAir} />;
+  return <Groups kind={kind} current={current} base={base} onAir={onAir} />;
+}
+
+function Groups({ kind, current, base, onAir }: { kind: 'extract' | 'stream'; current?: string; base: string; onAir?: (r: Recorder) => number }) {
   const { recorders, status } = useApp(useShallow((s) => ({ recorders: s.recorders, status: s.status })));
   const tick = useTick(30_000);
   const live = (r: Recorder) => status[r.id]?.state === 'recording';
