@@ -84,6 +84,48 @@ fn decoder_args(sh: &Shape, input: &str, picks: &Picks, ports: &[u16]) -> Vec<St
     a
 }
 
+/// The same from a source the Core encodes (an SDI input, a ST 2110 flow, an NDI source, a test
+/// pattern), read as the Core has it — its raw pictures (v210) and sound (32-bit float), in MXL —
+/// rather than decoded back from its encoded relay: one decoding less, and what goes on air is one
+/// generation of compression closer to the source. `video`, `audio`: the pipes the capture writes;
+/// each pair of channels is a track.
+fn raw_decoder_args(sh: &Shape, v: &strata_mxl::Video, channels: usize, video: &std::path::Path, audio: &std::path::Path, tracks: &[(usize, u16)]) -> Vec<String> {
+    let (w, h) = (sh.w, sh.h);
+    let rate = format!("{}/{}", sh.rate.num, sh.rate.den);
+    let s = crate::util::strs;
+    let mut a = s(&["-hide_banner", "-nostdin", "-nostats", "-loglevel", "error", "-filter_threads", "2"]);
+    // Raw inputs whose format is given: nothing to probe (see `core_in::encoder_args`).
+    a.extend(s(&["-probesize", "32", "-analyzeduration", "0", "-thread_queue_size", "64", "-f", "v210", "-video_size", &format!("{}x{}", v.width, v.height), "-framerate", &format!("{}/{}", v.rate.0, v.rate.1.max(1)), "-i", &video.to_string_lossy()]));
+    let n = channels.max(1);
+    a.extend(s(&["-probesize", "32", "-analyzeduration", "0", "-thread_queue_size", "1024", "-f", "f32le", "-ar", "48000", "-ac", &n.to_string(), "-i", &audio.to_string_lossy()]));
+    // Raw pictures carry no field order: said, so that only interlaced sources are deinterlaced.
+    let field = if v.interlaced { "setfield=tff," } else { "" };
+    a.extend(s(&["-map", "0:v:0", "-vf"]));
+    a.push(format!("{field}bwdif=mode=send_frame:deint=interlaced,scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={rate}:start_time=0,format=yuv420p"));
+    a.extend(s(&["-f", "rawvideo", "-pix_fmt", "yuv420p", "pipe:1"]));
+    for &(k, port) in tracks {
+        let pick = if n >= 2 { format!("pan=stereo|c0=c{}|c1=c{},", 2 * k, 2 * k + 1) } else { String::new() };
+        a.extend(s(&["-map", "1:a", "-af", &format!("{pick}{SOUND}"), "-f", "f32le", "-ar", "48000", "-ac", "2", &format!("tcp://127.0.0.1:{port}")]));
+    }
+    a
+}
+
+/// The source as the Core has it in MXL, when the Core encodes it (its relay's tracks are then its
+/// pairs of channels, in order): opened for the programme's decoder. None: read from its relay.
+async fn open_raw(rec: &Arc<Rec>) -> Option<crate::recorder::core_in::Recording> {
+    let cfg = rec.config();
+    if cfg.protocol != crate::recorder::Protocol::Core {
+        return None;
+    }
+    tokio::task::spawn_blocking(move || {
+        crate::core::core().proxy_of(cfg.url.trim())?;
+        crate::recorder::core_in::open(&cfg).ok()
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 /// The source's decoder, while the programme is wanted: started when the source comes, again when
 /// it stops (the source lost). All the source's tracks that send something in it: one that stops
 /// is silence (it holds nothing back).
@@ -99,7 +141,7 @@ pub async fn decode(recorders: Arc<Manager>, source: String, sh: Shape, inputs: 
             let picks = wait_picks(&watch, &rec, sh.tracks).await;
             r.at_stage("the decoder reads the source");
             tracing::debug!("programme of {}: the decoder starts with {picks:?}", rec.config().name);
-            let Some(why) = decode_once(&recorders.ffmpeg, &rec, &sh, &picks, &inputs, &mut stop).await else { return };
+            let Some(why) = decode_once(&recorders.ffmpeg, recorders.data_dir(), &rec, &sh, &picks, &inputs, &mut stop).await else { return };
             // Its port taken meanwhile by another: again at once, nothing to say.
             if why.contains("bind failed") {
                 tokio::time::sleep(Duration::from_millis(200)).await;
@@ -144,7 +186,7 @@ pub fn in_segments(rec: &Rec) -> bool {
 }
 
 /// One run of the decoder: until it ends (why), or the programme stops (none).
-async fn decode_once(ffmpeg: &str, rec: &Arc<Rec>, sh: &Shape, picks: &Picks, inputs: &Arc<Inputs>, stop: &mut watch::Receiver<bool>) -> Option<String> {
+async fn decode_once(ffmpeg: &str, data_dir: &std::path::Path, rec: &Arc<Rec>, sh: &Shape, picks: &Picks, inputs: &Arc<Inputs>, stop: &mut watch::Receiver<bool>) -> Option<String> {
     let mut listeners = Vec::new();
     for (k, _) in picks.tracks() {
         match tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await {
@@ -153,23 +195,60 @@ async fn decode_once(ffmpeg: &str, rec: &Arc<Rec>, sh: &Shape, picks: &Picks, in
         }
     }
     let ports: Vec<u16> = listeners.iter().map(|(_, l)| l.local_addr().map(|a| a.port()).unwrap_or(0)).collect();
-    let port = match free_udp() {
-        Ok(p) => p,
-        Err(e) => return Some(e),
-    };
-    // A while without anything (5 s; a source in segments: 30 s): it ends (the source lost),
-    // started again when it comes back. What comes ahead waits in its buffer, compressed: a
-    // source in segments, its first ones at once and the delay (10 s), some 40 s of it.
-    let segments = in_segments(rec);
-    let wait = if segments { 30_000_000 } else { 5_000_000 };
-    let bps = rec.status.lock().unwrap().bitrate;
-    let fifo = if segments { (bps * 40 / 8 / 188).clamp(250_000, 2_000_000) } else { 250_000 };
-    let input = format!("udp://127.0.0.1:{port}?fifo_size={fifo}&overrun_nonfatal=1&buffer_size=16777216&timeout={wait}");
-    let key = rand_key();
-    rec.taps.lock().unwrap().push((key, port));
-    let _untap = Untap(rec.clone(), key);
+    // A source the Core encodes: its raw pictures and sound, as the Core has them (nothing decoded).
+    let mut capture: Option<Arc<AtomicBool>> = None;
+    let mut _untap = None;
     let mut cmd = Command::new(ffmpeg);
-    cmd.args(decoder_args(sh, &input, picks, &ports)).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    let raw = match open_raw(rec).await {
+        Some(r) => {
+            let name = format!("prog-{}", rec.id);
+            match (crate::recorder::core_in::fifo(data_dir, &name, "v210"), crate::recorder::core_in::fifo(data_dir, &name, "f32")) {
+                (Ok(v), Ok(a)) => Some((r, v, a)),
+                _ => None,
+            }
+        }
+        None => None,
+    };
+    match raw {
+        Some((r, video, audio)) => {
+            // Its pairs of channels are the tracks, in the relay's order.
+            let pairs = (r.channels / 2).max(1);
+            let tracks: Vec<(usize, u16)> = picks.tracks().iter().map(|t| t.0).zip(ports.iter().copied()).filter(|t| t.0 < pairs).collect();
+            cmd.args(raw_decoder_args(sh, &r.video, r.channels, &video, &audio, &tracks));
+            let done = Arc::new(AtomicBool::new(false));
+            capture = Some(done.clone());
+            let name = rec.config().name;
+            let spawned = std::thread::Builder::new().name("programme-capture".into()).spawn(move || {
+                if let crate::recorder::core_in::End::Failed(e) = crate::recorder::core_in::pump(r, video, audio, done) {
+                    tracing::debug!("programme of {name}: its capture ended: {e}");
+                }
+            });
+            if let Err(e) = spawned {
+                return Some(format!("cannot start the capture: {e}"));
+            }
+        }
+        None => {
+            let port = match free_udp() {
+                Ok(p) => p,
+                Err(e) => return Some(e),
+            };
+            // A while without anything (5 s; a source in segments: 30 s): it ends (the source lost),
+            // started again when it comes back. What comes ahead waits in its buffer, compressed: a
+            // source in segments, its first ones at once and the delay (10 s), some 40 s of it.
+            let segments = in_segments(rec);
+            let wait = if segments { 30_000_000 } else { 5_000_000 };
+            let bps = rec.status.lock().unwrap().bitrate;
+            let fifo = if segments { (bps * 40 / 8 / 188).clamp(250_000, 2_000_000) } else { 250_000 };
+            let input = format!("udp://127.0.0.1:{port}?fifo_size={fifo}&overrun_nonfatal=1&buffer_size=16777216&timeout={wait}");
+            let key = rand_key();
+            rec.taps.lock().unwrap().push((key, port));
+            _untap = Some(Untap(rec.clone(), key));
+            cmd.args(decoder_args(sh, &input, picks, &ports));
+        }
+    }
+    // The capture stops with this run, however it ends.
+    let _capture = capture.map(Ends);
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => return Some(format!("cannot start {ffmpeg}: {e}")),
@@ -454,6 +533,22 @@ pub use crate::util::rand_key;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_source_the_core_encodes_is_read_raw() {
+        let sh = Shape { w: 1920, h: 1080, rate: crate::mixer::Rate { num: 25, den: 1 }, tracks: 2, kbps: 6000 };
+        let v = strata_mxl::Video { width: 1920, height: 1080, rate: (25, 1), interlaced: true };
+        let a = raw_decoder_args(&sh, &v, 4, std::path::Path::new("/v"), std::path::Path::new("/a"), &[(0, 7000), (1, 7001)]).join(" ");
+        // Raw pictures and sound, nothing to decode; an interlaced source said so, then deinterlaced.
+        assert!(a.contains("-f v210 -video_size 1920x1080 -framerate 25/1 -i /v") && a.contains("-f f32le -ar 48000 -ac 4 -i /a"), "{a}");
+        assert!(a.contains("-vf setfield=tff,bwdif=mode=send_frame:deint=interlaced,scale=1920:1080"), "{a}");
+        assert!(a.contains("fps=25/1:start_time=0,format=yuv420p -f rawvideo -pix_fmt yuv420p pipe:1"), "{a}");
+        // Each pair of channels a track, to its port.
+        assert!(a.contains("-map 1:a -af pan=stereo|c0=c0|c1=c1,aresample=48000") && a.contains("tcp://127.0.0.1:7000"), "{a}");
+        assert!(a.contains("-af pan=stereo|c0=c2|c1=c3,aresample=48000") && a.ends_with("tcp://127.0.0.1:7001"), "{a}");
+        let p = strata_mxl::Video { interlaced: false, ..v };
+        assert!(!raw_decoder_args(&sh, &p, 2, std::path::Path::new("/v"), std::path::Path::new("/a"), &[(0, 7000)]).join(" ").contains("setfield"));
+    }
     use crate::mixer::Rate;
 
     #[test]
