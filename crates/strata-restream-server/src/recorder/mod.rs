@@ -1284,7 +1284,12 @@ impl Manager {
             if r.streams.load(std::sync::atomic::Ordering::Relaxed) > 0 {
                 return true;
             }
-            // While the Streamer shows it (Restream receives a source only to show or send it).
+            // A source of the Core: always there (the Core writes it all the time), so received
+            // all the time here too: chosen in the Streamer, it shows at once.
+            if r.config().protocol == Protocol::Core {
+                return true;
+            }
+            // Otherwise while the Streamer shows it.
             if now - r.demand.load(std::sync::atomic::Ordering::Relaxed) < DEMAND_MS {
                 return true;
             }
