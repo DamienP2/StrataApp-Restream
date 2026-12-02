@@ -179,6 +179,8 @@ export const streaming: Record<string, string> = {
   'Add an image': 'Ajouter une image',
   'This track is silent: nothing to set': 'Cette piste est muette : rien à régler',
   'Hear alone in the headphones': 'Écouter seule au casque',
+  'In the mix': 'Dans le mélange',
+  'Out of the mix': 'Hors du mélange',
   'Back to the output in the headphones': 'Revenir à la sortie au casque',
   'Set the level by itself': 'Régler le niveau automatiquement',
   Silent: 'Silence',

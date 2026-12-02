@@ -5,6 +5,7 @@
  * programme as it goes out (the image and the overlay drawn here over the source, with the same
  * fades).
  */
+import { Switch, Vu as StrataVu } from "@strata/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Headphones, Volume2, VolumeX, Wand2, X } from "lucide-react";
 import { GOOD_HIGH, GOOD_LOW, SILENT, TARGET, Verdict } from "../ui/Verdict";
@@ -115,26 +116,9 @@ export function ProgramLayer({ rec, prog }: { rec: Recorder; prog: ProgramApi })
   );
 }
 
-/** Where a meter's level is (a share of its height): dB from -60 to 0. */
-const vuShare = (db: number) => Math.max(0, Math.min(1, (db + 60) / 60));
-/** The meter's marks (dB). */
-const VU_MARKS = [0, -6, -12, -18, -24, -36, -48];
-
-/** A level meter (two channels), dB from -60 to 0, with its marks. */
+/** A level meter beside a fader: the Strata meter in its compact form, with the zone where the level is expected. */
 function Vu({ levels }: { levels: number[] }) {
-  // A bar for each channel (4 px, 2 px between).
-  const width = Math.max(10, levels.length * 6 - 2);
-  return (
-    <span className="pg-vu" aria-hidden="true" style={{ width }}>
-      {levels.map((db, c) => (
-        <i key={c} style={{ height: `${vuShare(db) * 100}%` }} />
-      ))}
-      <em className="pg-vu-zone" style={{ bottom: `${vuShare(GOOD_LOW) * 100}%`, height: `${(vuShare(GOOD_HIGH) - vuShare(GOOD_LOW)) * 100}%` }} />
-      {VU_MARKS.map((m) => (
-        <b key={m} className="pg-vu-mark" style={{ bottom: `${vuShare(m) * 100}%` }} />
-      ))}
-    </span>
-  );
+  return <StrataVu className="pg-vu" size="compact" levels={levels} zone={[GOOD_LOW, GOOD_HIGH]} />;
 }
 
 /**
@@ -351,9 +335,9 @@ export function Mixer({ rec, prog, monitor, shown }: { rec: Recorder; prog: Prog
                     <Wand2 size={12} />
                   </button>
                 </span>
-                <button type="button" className={`pg-on ${tr.on ? "on" : ""}`} disabled={!run} aria-pressed={tr.on} onClick={() => setTrack(k, { on: !tr.on })}>
-                  {tr.on ? "ON" : "OFF"}
-                </button>
+                <span className="pg-on-space">
+                  <Switch checked={tr.on} disabled={!run} title={tr.on ? t("In the mix") : t("Out of the mix")} onChange={(on) => setTrack(k, { on })} />
+                </span>
               </div>
             );
           })}

@@ -1,5 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import '@strata/ui/media.css';
 import './styles.css';
 import './styles-light.css';
 import './theme';

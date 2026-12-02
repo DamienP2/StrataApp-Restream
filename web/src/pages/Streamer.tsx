@@ -238,7 +238,7 @@ function Timecode({ wall, fps, timezone }: { wall: React.RefObject<number | null
     draw();
     return () => cancelAnimationFrame(raf);
   }, [wall, fps, timezone]);
-  return <span className="pg-tc">{text}</span>;
+  return <span className="st-tc pg-tc">{text}</span>;
 }
 
 /** What the operator gives for a live (when handed over), and the last test of each destination. */
@@ -338,7 +338,7 @@ function DestPanel({ rec, dests, streams, failed }: { rec: Recorder; dests: Dest
       <header className="st-dests-head">
         <span className="label">{t('Destinations')}</span>
         {run && ready.length > 1 && (
-          <button type="button" className="btn primary small" disabled={starting} onClick={() => void startAll()}>
+          <button type="button" className="btn primary" disabled={starting} onClick={() => void startAll()}>
             <Play size={12} /> {t('Start all ({n})', { n: ready.length })}
           </button>
         )}
@@ -370,7 +370,7 @@ function DestPanel({ rec, dests, streams, failed }: { rec: Recorder; dests: Dest
                 <div className="st-card-head">
                   <ProtoTag p={d.protocol} />
                   <strong data-tip={`${d.host} · ${encodingOf(d)}`}>{d.name}</strong>
-                  <span className="st-chip">{state}</span>
+                  <span className="badge">{state}</span>
                 </div>
                 {left !== null && (
                   <div className="st-countdown" role="timer">
@@ -450,7 +450,7 @@ function DestPanel({ rec, dests, streams, failed }: { rec: Recorder; dests: Dest
           </span>
           <span className="spacer" />
           {mine.some(mayStop) && (
-            <button type="button" className="btn small stop-btn" onClick={() => void stopAll()}>
+            <button type="button" className="btn stop-btn" onClick={() => void stopAll()}>
               <Square size={9} /> {t('Stop all')}
             </button>
           )}

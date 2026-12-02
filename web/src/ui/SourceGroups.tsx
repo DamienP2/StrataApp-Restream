@@ -3,6 +3,7 @@
  * name), only the ones that can be chosen. Extraction: recording / a loop to cut in (stopped).
  * Streamer: on air, then the others received (no title), the test patterns with them.
  */
+import { Flag, SourceRow } from '@strata/ui';
 import { useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { t } from '../i18n';
@@ -56,17 +57,21 @@ function Line({ rec, on, air, onPick }: { rec: Recorder; on: boolean; air: numbe
   const s = st?.state ?? 'off';
   const dot = live ? 'ok' : s === 'nosignal' || s === 'starting' ? 'warn' : s === 'error' ? 'bad' : '';
   return (
-    <div className={`rs-src${on ? ' on' : ''}`} onClick={onPick}>
-      <span className="rs-src-pic">
-        {pic.src ? <img src={pic.src} alt="" loading="lazy" onError={pic.onError} /> : null}
-        {receiving(st) && <Receiving compact />}
-      </span>
-      <span className="rs-src-name">
-        <RecLogo rec={rec} size="sm" />
-        <b title={rec.name}>{rec.name}</b>
-      </span>
-      {air > 0 ? <span className="rs-src-air">LIVE {air}</span> : <span className={`sc-grp-dot ${dot}`} />}
-    </div>
+    <SourceRow
+      className="rs-src"
+      selected={on}
+      title={rec.name}
+      onClick={onPick}
+      pic={
+        <>
+          {pic.src ? <img src={pic.src} alt="" loading="lazy" onError={pic.onError} /> : null}
+          {receiving(st) && <Receiving compact />}
+        </>
+      }
+      logo={<RecLogo rec={rec} size="sm" />}
+      name={rec.name}
+      end={air > 0 ? <Flag>LIVE {air}</Flag> : <span className={`sc-grp-dot ${dot}`} />}
+    />
   );
 }
 
