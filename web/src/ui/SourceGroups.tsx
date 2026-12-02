@@ -10,6 +10,7 @@ import { navigate } from '../router';
 import { useApp } from '../store';
 import type { Recorder, RecorderStatus } from '../types';
 import { RecLogo } from './RecLogo';
+import { Receiving, receiving } from './Receiving';
 
 interface Group {
   key: string;
@@ -56,7 +57,10 @@ function Line({ rec, on, air, onPick }: { rec: Recorder; on: boolean; air: numbe
   const dot = live ? 'ok' : s === 'nosignal' || s === 'starting' ? 'warn' : s === 'error' ? 'bad' : '';
   return (
     <div className={`rs-src${on ? ' on' : ''}`} onClick={onPick}>
-      <span className="rs-src-pic">{pic.src ? <img src={pic.src} alt="" loading="lazy" onError={pic.onError} /> : null}</span>
+      <span className="rs-src-pic">
+        {pic.src ? <img src={pic.src} alt="" loading="lazy" onError={pic.onError} /> : null}
+        {receiving(st) && <Receiving compact />}
+      </span>
       <span className="rs-src-name">
         <RecLogo rec={rec} size="sm" />
         <b title={rec.name}>{rec.name}</b>
@@ -128,7 +132,10 @@ function Groups({ kind, current, base, onAir }: { kind: 'extract' | 'stream'; cu
           )}
           {g.items.map((r) => (
             <div key={r.id} className={`lib-nav-item sc-grp-it ${r.id === current ? 'on' : ''}`} onClick={() => void navigate(`${base}/${r.id}`)}>
-              <span className="sc-grp-pic">{live(r) && <img src={`/api/recorders/${r.id}/thumb.jpg?v=${tick}`} alt="" onError={(e) => (e.currentTarget.style.display = 'none')} />}</span>
+              <span className="sc-grp-pic">
+                {live(r) && <img src={`/api/recorders/${r.id}/thumb.jpg?v=${tick}`} alt="" onError={(e) => (e.currentTarget.style.display = 'none')} />}
+                {receiving(status[r.id]) && <Receiving compact />}
+              </span>
               <span className={`sc-grp-dot ${dot(r, status[r.id])}`} />
               <RecLogo rec={r} size="sm" />
               <span className="sc-grp-name" title={r.name}>

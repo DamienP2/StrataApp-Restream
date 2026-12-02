@@ -483,6 +483,24 @@ async fn record_once(m: &Arc<Manager>, rec: &Arc<Rec>, cfg: &RecorderConfig, cfg
     } else {
         None
     };
+    // A source the Core has just begun to receive, or is reading again: its stream comes, stops a
+    // second or two, then stays. Waited for (a minute at most), so that the recording starts on a
+    // stream that stays instead of being cut in two.
+    if cfg.protocol == Protocol::Core {
+        let waited = std::time::Instant::now();
+        loop {
+            let key = cfg.url.trim().to_string();
+            let settling = tokio::task::spawn_blocking(move || crate::core::core().settling_of(&key)).await.unwrap_or(false);
+            if !settling || waited.elapsed() > Duration::from_secs(60) {
+                break;
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                _ = stop_rx.changed() => return Outcome::Stopped,
+                r = cfg_rx.changed() => return if r.is_ok() { Outcome::Restart } else { Outcome::Stopped },
+            }
+        }
+    }
     // A source of the Core: its network stream as it was sent (the relay), when the Core gives it.
     // Its preview too, when the Core encodes the source: copied, not made again from the recording.
     let (relay, proxy) = if cfg.protocol == Protocol::Core {

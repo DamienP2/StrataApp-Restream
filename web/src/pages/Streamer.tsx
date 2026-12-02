@@ -13,6 +13,7 @@ import { AlertTriangle, Check, Play, Plug, Radio, RadioTower, Square } from 'luc
 import { useDisplayPref } from '../displayPrefs';
 import { api, can, serverNow, useApp } from '../store';
 import { lang, locale, t, tc, tn } from '../i18n';
+import { Receiving, receiving } from '../ui/Receiving';
 import { navigate } from '../router';
 import { LoopPlayer } from '../player';
 import { fpsOf, timecode } from '../tc';
@@ -206,7 +207,7 @@ function Center({ rec }: { rec: Recorder }) {
       <div className="ps-one">
         <div className="ps-win air">
           <video ref={video} className="sc-video" playsInline style={received ? undefined : { visibility: 'hidden' }} />
-          {!received && <span className="sc-onpic mid">{st?.state === 'starting' ? t('Connecting…') : t('Source stopped')}</span>}
+          {receiving(st) ? <Receiving /> : !received && <span className="sc-onpic mid">{t('Source stopped')}</span>}
           {received && page.catcher}
           {received && page.mode === 'view' && <ProgramLayer rec={rec} prog={prog} />}
           {page.mode === 'view' && <OverlayEditor prog={prog} editable={run} onPlace={place} />}

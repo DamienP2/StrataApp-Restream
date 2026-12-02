@@ -1922,3 +1922,10 @@ th .gr-ico, .gr-opt .gr-ico { width: 22px; height: 22px; border-radius: 6px; }
 .cr-sel-name b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cr-sel-name .mono { margin-left: auto; flex: none; font-size: 11.5px; color: var(--text-2); }
 .cr-sel-epg { font-size: 12px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* « Réception en cours » : une source qui part, ou dont le Core vient de reprendre la lecture. */
+.rx-wait { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: rgba(5, 6, 10, 0.86); color: #d5d9ea; font-size: 12px; font-weight: 600; text-align: center; }
+.rx-wait.compact { gap: 0; }
+.rx-spin { width: 20px; height: 20px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.22); border-top-color: #fff; animation: spin 0.8s linear infinite; }
+.rx-wait.compact .rx-spin { width: 12px; height: 12px; }
+.rs-src-pic, .sc-grp-pic { position: relative; }

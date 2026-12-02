@@ -398,6 +398,10 @@ pub struct Status {
     pub black_since: Option<i64>,
     pub frozen_since: Option<i64>,
     pub silent_since: Option<i64>,
+    /// A source of the Core whose reception is not steady yet (it starts, or the Core has just
+    /// begun to read it again): shown as « reception in progress » rather than a picture that
+    /// comes and goes.
+    pub settling: bool,
 }
 
 /// What the preview sees in the picture and hears in the sound: since when (server time, ms).
@@ -919,6 +923,12 @@ impl Manager {
                 }
                 let tz = m.tz();
                 let now_t = now_ms();
+                // The Core's sources whose reception is not steady yet (one request for all).
+                let unsettled: std::collections::HashSet<String> = tokio::task::spawn_blocking(|| {
+                    crate::core::core().sources().map(|l| l.sources.iter().filter(|s| s.settling).map(|s| s.key.clone()).collect()).unwrap_or_default()
+                })
+                .await
+                .unwrap_or_default();
                 for r in m.recs() {
                     r.refresh_status();
                     let info = |o: Option<(schedule::Slot, i64, i64)>| o.map(|(s, a, b)| SlotInfo { name: s.name, start: a, end: b });
@@ -930,9 +940,11 @@ impl Manager {
                             m.keep_programmed(&r.id, (s.start - PREROLL_MS) as f64, s.end as f64);
                         }
                     }
+                    let cfg = r.config();
                     let mut st = r.status.lock().unwrap();
                     st.slot = slot;
                     st.next_slot = next;
+                    st.settling = cfg.protocol == Protocol::Core && unsettled.contains(cfg.url.trim());
                 }
                 m.sample_nic_load(2.0);
                 tick += 1;
@@ -1207,7 +1219,7 @@ impl Manager {
         let extra_audio = runs.iter().rev().find_map(|r| r.meta.media.as_ref()).map(|m| m.audio_tracks.saturating_sub(1).min(PREVIEW_EXTRA)).unwrap_or(0);
         let rec = Arc::new(Rec {
             id: c.id.clone(),
-            status: Mutex::new(Status { id: c.id.clone(), state: State::Off, since: now_ms(), message: String::new(), media: None, bitrate: 0, oldest: None, newest: None, bytes: 0, loop_from: None, loop_bytes: 0, space_limited: false, measured: 0, on_air: None, next: None, slot: None, next_slot: None, lost: 0, damaged: 0, preview_lag: 0, preview_dropped: false, black_since: None, frozen_since: None, silent_since: None }),
+            status: Mutex::new(Status { id: c.id.clone(), state: State::Off, since: now_ms(), message: String::new(), media: None, bitrate: 0, oldest: None, newest: None, bytes: 0, loop_from: None, loop_bytes: 0, space_limited: false, measured: 0, on_air: None, next: None, slot: None, next_slot: None, lost: 0, damaged: 0, preview_lag: 0, preview_dropped: false, black_since: None, frozen_since: None, silent_since: None, settling: false }),
             cfg: watch::channel(c).0,
             runs: RwLock::new(runs),
             stop: watch::channel(false).0,

@@ -34,6 +34,9 @@ pub struct Source {
     pub relay: Option<String>,
     /// L'aperçu 540p de ce relais, quand le Core encode la source : mêmes images, mêmes instants.
     pub proxy: Option<String>,
+    /// Sa réception n'est pas encore stable (elle part, ou le Core vient de relancer sa lecture) :
+    /// montrée comme « réception en cours », et pas encore enregistrée.
+    pub settling: bool,
 }
 
 impl Source {
@@ -336,6 +339,11 @@ impl Core {
 
     /// L'aperçu que le Core encode avec le relais d'une source (`tcp://127.0.0.1:<port>`, en TS) :
     /// recopié ici à côté de l'enregistrement, au lieu de décoder celui-ci pour en refaire un.
+    /// La réception de cette source n'est pas encore stable (voir `Source::settling`).
+    pub fn settling_of(&self, key: &str) -> bool {
+        self.sources().ok().is_some_and(|l| l.sources.iter().any(|s| s.key == key && s.settling))
+    }
+
     pub fn proxy_of(&self, key: &str) -> Option<String> {
         self.sources().ok()?.sources.iter().find(|s| s.key == key)?.proxy.clone()
     }

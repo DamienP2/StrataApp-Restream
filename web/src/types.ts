@@ -103,6 +103,8 @@ export interface RecorderStatus {
   lost: number;
   damaged: number;
   /** The server is short of CPU: the preview's delay behind the recording (s), and whether it dropped some of the stream lately. */
+  /** A source of the Core whose reception is not steady yet (it starts, or is read again). */
+  settling?: boolean;
   previewLag: number;
   previewDropped: boolean;
   /** The picture black or frozen, the sound silent: since (server time, ms). */
