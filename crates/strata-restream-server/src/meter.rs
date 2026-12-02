@@ -68,7 +68,7 @@ impl Meters {
     pub fn read(self: &Arc<Self>, source: &str, tracks: usize, t: Option<i64>) -> Vec<Vec<f32>> {
         let m = self.meter(source);
         let p = m.peaks.lock().unwrap();
-        let Some(t) = t.or(p.newest) else { return vec![Vec::new(); tracks] };
+        let Some(t) = p.at(t) else { return vec![Vec::new(); tracks] };
         (0..tracks).map(|k| p.read(k, t)).collect()
     }
 
@@ -225,6 +225,19 @@ impl Peaks {
         }
     }
 
+    /// The moment to read for the frame at `t` (ms; none: the newest). The page shows its picture
+    /// a few seconds behind the source: just after a meter starts (the page changed source), nothing
+    /// was measured that far back yet, and the meters would stay still for those seconds although
+    /// the sound is there. Until then, the newest measure stands in for it.
+    fn at(&self, t: Option<i64>) -> Option<i64> {
+        let newest = self.newest?;
+        let oldest = self.kept.iter().filter_map(|q| q.front().map(|x| x.0)).min()?;
+        Some(match t {
+            Some(t) if t >= oldest => t,
+            _ => newest,
+        })
+    }
+
     fn measured(&mut self, track: usize, ch: usize, db: f32) {
         self.grow(track);
         let r = &mut self.reading[track].1;
@@ -258,6 +271,25 @@ impl Peaks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_frame_older_than_the_meter_reads_the_newest() {
+        // A meter just started (the page changed source): its measures begin at 10 s, the page
+        // shows a frame of 7 s. The newest measure answers instead of nothing; once the page's
+        // frame is measured, its own measure answers.
+        let mut p = Peaks::default();
+        for (i, db) in [-30.0f32, -20.0, -10.0].into_iter().enumerate() {
+            p.moment(0, 10_000 + i as i64 * 100);
+            p.measured(0, 0, db);
+        }
+        p.moment(0, 10_300);
+        assert_eq!(p.at(Some(7_000)), Some(10_200));
+        assert_eq!(p.read(0, p.at(Some(7_000)).unwrap()), vec![-10.0]);
+        assert_eq!(p.at(Some(10_050)), Some(10_050));
+        assert_eq!(p.read(0, 10_050), vec![-30.0]);
+        assert_eq!(p.at(None), Some(10_200));
+        assert_eq!(Peaks::default().at(Some(7_000)), None);
+    }
 
     #[test]
     fn lines_read() {
