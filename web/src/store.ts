@@ -152,6 +152,24 @@ function applyUser(u: PublicUser | null) {
   setTheme(u.theme || 'dark');
 }
 
+/** The account's rights again, after a refused connection. No longer let in by the Core: the
+ * page reloads (the Core says why). */
+async function recheck(set: (p: Partial<AppStore>) => void, get: () => AppStore) {
+  try {
+    const r = await fetch('/api/auth/state', { credentials: 'same-origin' });
+    if (r.status === 401 || r.status === 403) {
+      location.reload();
+      return;
+    }
+    if (!r.ok) return;
+    const auth = (await r.json()) as AuthState;
+    // Unchanged: left as it is (a new user would ask to connect again at once).
+    if (JSON.stringify(auth) !== JSON.stringify(get().auth)) set({ auth });
+  } catch {
+    // The server away: the next try tells.
+  }
+}
+
 export const useApp = create<AppStore>((set, get) => ({
   auth: null,
   elsewhere: false,
@@ -191,7 +209,9 @@ export const useApp = create<AppStore>((set, get) => ({
     if (socket) return;
     const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
     socket = ws;
+    let opened = false;
     ws.onopen = () => {
+      opened = true;
       retry = 500;
     };
     ws.onmessage = (m) => {
@@ -229,6 +249,10 @@ export const useApp = create<AppStore>((set, get) => ({
         case 'jobs':
           set({ jobs: e.jobs as Job[] });
           break;
+        case 'reconnect':
+          // Rights changed in the Core: back at once, with the new ones (the server closes).
+          retry = 0;
+          break;
         case 'sessionEnded':
           wanted = false;
           set((s) => ({ elsewhere: true, connected: false, auth: s.auth ? { ...s.auth, user: null } : s.auth }));
@@ -242,8 +266,10 @@ export const useApp = create<AppStore>((set, get) => ({
       if (socket === ws) socket = null;
       set({ connected: false });
       if (!wanted) return;
+      // Refused: the rights may have gone (the page then says so), or the app itself.
+      if (!opened) void recheck(set, get);
       setTimeout(() => wanted && get().connect(), retry);
-      retry = Math.min(retry * 2, 5000);
+      retry = Math.min(Math.max(retry * 2, 500), 5000);
     };
   },
 

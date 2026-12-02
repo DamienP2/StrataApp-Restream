@@ -1039,7 +1039,7 @@ pub fn routes() -> Router<Shared> {
 
 /// Who may browse, reframe and pilot a page: who pilots them in the Streamer, or extracts.
 fn may(me: &crate::auth::User) -> bool {
-    me.can("stream.mixer") || me.can("cut.make")
+    me.can("stream.mixer")
 }
 
 fn page_of(s: &Shared, id: &str) -> ApiResult<Arc<Page>> {
@@ -1051,7 +1051,7 @@ fn page_of(s: &Shared, id: &str) -> ApiResult<Arc<Page>> {
 }
 
 async fn read(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
-    require(me.can("stream.access") || me.can("cut.view"))?;
+    require(me.can("stream.access") && crate::groups::sees_source(&me, &id))?;
     let rec = s.recorders.get(&id).ok_or_else(|| not_found("recorder"))?;
     let c = rec.config();
     let f = Format::parse(&c.video_mode).unwrap_or(Format { width: 1920, height: 1080, interlaced: false, num: 25, den: 1 });
@@ -1072,7 +1072,7 @@ struct Go {
 /// Opens an address (http or https only: the server's files and the browser's own pages stay
 /// out of reach).
 async fn go(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>, Json(g): Json<Go>) -> ApiResult<Json<Value>> {
-    require(may(&me))?;
+    require(may(&me) && crate::groups::sees_source(&me, &id))?;
     let page = page_of(&s, &id)?;
     let mut url = g.url.trim().to_string();
     if !url.contains("://") {
@@ -1095,7 +1095,7 @@ struct Nav {
 }
 
 async fn nav(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>, Json(n): Json<Nav>) -> ApiResult<StatusCode> {
-    require(may(&me))?;
+    require(may(&me) && crate::groups::sees_source(&me, &id))?;
     let page = page_of(&s, &id)?;
     let cdp = page.cdp.lock().unwrap().clone().ok_or_else(|| bad("the page is starting: again in a moment"))?;
     let r = match n.action.as_str() {
@@ -1110,7 +1110,7 @@ async fn nav(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id):
 }
 
 async fn set_crop(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>, Json(c): Json<Crop>) -> ApiResult<Json<Crop>> {
-    require(may(&me))?;
+    require(may(&me) && crate::groups::sees_source(&me, &id))?;
     let page = page_of(&s, &id)?;
     if ![c.x, c.y, c.w].iter().all(|v| v.is_finite()) {
         return Err(bad("the frame is not a number"));
@@ -1169,7 +1169,7 @@ const CURSOR_AT: &str = "(() => { const e = document.elementFromPoint(__X__, __Y
 
 /// What is done in the page; answers the pointer's look where the mouse is now.
 async fn input(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>, Json(i): Json<Inputs>) -> ApiResult<Json<Value>> {
-    require(may(&me))?;
+    require(may(&me) && crate::groups::sees_source(&me, &id))?;
     let page = page_of(&s, &id)?;
     let cdp = page.cdp.lock().unwrap().clone().ok_or_else(|| bad("the page is starting: again in a moment"))?;
     let mut pointer = None;
@@ -1211,7 +1211,7 @@ async fn input(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id
 
 /// The page as it is now, as its pictures change (MJPEG: an image element shows it).
 async fn live(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<Response> {
-    require(me.can("stream.access") || me.can("cut.view"))?;
+    require(me.can("stream.access") && crate::groups::sees_source(&me, &id))?;
     let page = page_of(&s, &id)?;
     let rx = page.frames.subscribe();
     // The last picture at once: the view is never black while the page does not move.

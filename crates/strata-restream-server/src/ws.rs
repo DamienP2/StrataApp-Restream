@@ -4,7 +4,7 @@ use axum::{
         ws::{Message, WebSocket, WebSocketUpgrade},
         State,
     },
-    response::Response,
+    response::{IntoResponse, Response},
     routing::get,
     Router,
 };
@@ -25,7 +25,47 @@ async fn upgrade(
     CurrentUser(me): CurrentUser,
     ws: WebSocketUpgrade,
 ) -> Response {
+    // Only who may open Restream.
+    if !me.can("stream.access") {
+        return (axum::http::StatusCode::FORBIDDEN, "you do not have the rights for this").into_response();
+    }
     ws.on_upgrade(move |socket| run(s, me, socket))
+}
+
+/// The items of a list this account sees: those of the sources it may see (`key`: the field that
+/// names the source in each item). An admin, or an account with every source, sees them all.
+pub fn only_seen(me: &User, list: Value, key: &str) -> Value {
+    match list {
+        Value::Array(v) => Value::Array(v.into_iter().filter(|x| x.get(key).and_then(Value::as_str).is_none_or(|id| crate::groups::sees_source(me, id))).collect()),
+        other => other,
+    }
+}
+
+/// An event as this account receives it: the sources, their states and the programme cut down to
+/// its sources.
+fn for_me(me: &User, text: &str) -> String {
+    if me.is_admin() || crate::groups::sources_of(me).is_none() {
+        return text.to_string();
+    }
+    let Ok(mut v) = serde_json::from_str::<Value>(text) else { return text.to_string() };
+    let (field, key) = match v.get("type").and_then(Value::as_str) {
+        Some("schedules") => ("slots", "recorder"),
+        Some("recorders") => ("recorders", "id"),
+        Some("status") => ("status", "id"),
+        _ => return text.to_string(),
+    };
+    let list = v.get_mut(field).map(Value::take).unwrap_or(Value::Null);
+    v[field] = only_seen(me, list, key);
+    v.to_string()
+}
+
+/// The event that closes every open connection: each page reconnects at once, through the Core,
+/// and gets its person's rights and sources as they are now (a connection keeps those of its start).
+const RECONNECT: &str = r#"{"type":"reconnect"}"#;
+
+/// Asks every open page to reconnect (the Core said what people may see or do changed).
+pub fn reconnect_all(s: &Shared) {
+    s.events.send(Audience::All, json!({"type": "reconnect"}));
 }
 
 /// Does this user receive an event sent to `a`?
@@ -62,8 +102,11 @@ async fn run(s: Shared, me: User, mut socket: WebSocket) {
         tokio::select! {
             ev = events.recv() => match ev {
                 Ok(ev) => {
-                    let text = if ev.audience == Audience::Jobs { json!({"type": "jobs", "jobs": s.clips.jobs_json(&me)}).to_string() } else { ev.json.to_string() };
+                    let text = if ev.audience == Audience::Jobs { json!({"type": "jobs", "jobs": s.clips.jobs_json(&me)}).to_string() } else { for_me(&me, &ev.json) };
                     if reaches(&ev.audience, &me) && socket.send(Message::Text(text.into())).await.is_err() {
+                        break;
+                    }
+                    if &*ev.json == RECONNECT {
                         break;
                     }
                 }

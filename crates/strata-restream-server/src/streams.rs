@@ -237,7 +237,14 @@ fn core_destinations() -> Option<Vec<Value>> {
         }
     }
     let path = format!("/api/apps/{}/destinations", crate::core::encode(&crate::core::app_id()));
-    let v = crate::core::core().get(&path).ok().and_then(|v| v["destinations"].as_array().cloned());
+    let v = match crate::core::core().get(&path) {
+        Ok(v) => v["destinations"].as_array().cloned(),
+        // An older Core, without this list: Restream's own.
+        Err(e) if e.contains("404") => None,
+        // The Core not answering now: what it last said, else none (never Restream's own list,
+        // which it may not allow).
+        Err(_) => Some(C.lock().unwrap().as_ref().and_then(|(_, v)| v.clone()).unwrap_or_default()),
+    };
     *C.lock().unwrap() = Some((std::time::Instant::now(), v.clone()));
     v
 }
@@ -1209,7 +1216,7 @@ async fn test(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id)
 
 async fn streams(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
     require(me.can("stream.access"))?;
-    Ok(Json(s.streams.json()))
+    Ok(Json(crate::ws::only_seen(&me, s.streams.json(), "source")))
 }
 
 async fn start(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Json<StartBody>) -> ApiResult<Json<Value>> {
@@ -1222,7 +1229,7 @@ async fn start(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): J
         crate::limits::check(&s, &cost)?;
     }
     s.streams.begin(&b.destination, &b.source, &b.overrides, &me).map_err(bad)?;
-    Ok(Json(s.streams.json()))
+    Ok(Json(crate::ws::only_seen(&me, s.streams.json(), "source")))
 }
 
 async fn stop(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(dest): UrlPath<String>) -> ApiResult<Json<Value>> {

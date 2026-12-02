@@ -93,7 +93,9 @@ pub fn routes() -> Router<Shared> {
 
 async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
     require(me.can("stream.access"))?;
-    let i = load(&s.data_dir);
+    // Those of the sources it sees (and those for any source).
+    let mut i = load(&s.data_dir);
+    i.images.retain(|x| x.source.is_empty() || crate::groups::sees_source(&me, &x.source));
     Ok(Json(json!({ "images": i.images })))
 }
 
@@ -122,6 +124,7 @@ async fn add(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): Qu
         return Err(bad("an overlay is a PNG"));
     }
     s.recorders.get(&q.source).ok_or_else(|| not_found("recorder"))?;
+    require(crate::groups::sees_source(&me, &q.source))?;
     let name: String = q.name.trim().chars().filter(|c| !c.is_control()).take(80).collect();
     let img = Image {
         id: crate::api::new_id(),
@@ -158,10 +161,11 @@ async fn add(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): Qu
 async fn remove(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<StatusCode> {
     require(me.can("stream.mixer"))?;
     let data_dir = s.data_dir.clone();
+    let who = me.clone();
     let gone = crate::api::blocking(move || -> Result<Option<Image>, String> {
         let _g = LOCK.lock().unwrap();
         let mut i = load(&data_dir);
-        let Some(pos) = i.images.iter().position(|x| x.id == id) else { return Ok(None) };
+        let Some(pos) = i.images.iter().position(|x| x.id == id && (x.source.is_empty() || crate::groups::sees_source(&who, &x.source))) else { return Ok(None) };
         let img = i.images.remove(pos);
         save(&data_dir, &i)?;
         let _ = std::fs::remove_file(dir(&data_dir).join(format!("{}.{}", img.id, img.ext)));
@@ -177,7 +181,7 @@ async fn remove(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(i
 
 async fn image(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<Response> {
     require(me.can("stream.access"))?;
-    let img = load(&s.data_dir).images.into_iter().find(|x| x.id == id).ok_or_else(|| not_found("image"))?;
+    let img = load(&s.data_dir).images.into_iter().find(|x| x.id == id && (x.source.is_empty() || crate::groups::sees_source(&me, &x.source))).ok_or_else(|| not_found("image"))?;
     let data = tokio::fs::read(dir(&s.data_dir).join(format!("{}.{}", img.id, img.ext))).await.map_err(|_| not_found("image"))?;
     let mime = kind(&data).map(|k| k.1).unwrap_or("application/octet-stream");
     let mut r = Response::new(axum::body::Body::from(data));

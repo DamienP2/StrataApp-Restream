@@ -54,7 +54,7 @@ pub fn routes() -> Router<Shared> {
 
 /// Sees the sources' pictures and what was recorded: from Extraction, the Régie or the Streamer.
 fn sees(me: &crate::auth::User, id: &str) -> bool {
-    (me.can("cut.view") || me.can("control.access") || me.can("stream.access")) && crate::groups::sees_source(me, id)
+    me.can("stream.access") && crate::groups::sees_source(me, id)
 }
 
 /// The Core's sources a recorder may record (Système › Sources): their key, name, kind, and
@@ -158,8 +158,9 @@ async fn logo_delete(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlP
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> Json<Value> {
-    Json(s.recorders.list_json(me.is_admin()))
+async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
+    require(me.can("stream.access"))?;
+    Ok(Json(crate::ws::only_seen(&me, s.recorders.list_json(me.is_admin()), "id")))
 }
 
 #[derive(Deserialize)]
