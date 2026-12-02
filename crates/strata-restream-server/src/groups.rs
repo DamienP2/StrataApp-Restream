@@ -132,15 +132,21 @@ pub fn of(user: &User) -> Vec<String> {
     user.groups.clone()
 }
 
-/// What an account's groups let it do (an admin's not counted: it may do all).
+/// What the account may do (an admin's not counted: it may do all): its rights given by the Core
+/// (`X-Strata-Rights`, the ones the server checks), else what its groups here let it do. The
+/// interface shows only that: without the Core's, an account of a group given rights in the Core
+/// saw "You have no rights" though the server let it in.
 pub fn rights_of(user: &User) -> Vec<String> {
-    let mut out: Vec<String> = ALL
-        .read()
-        .unwrap()
-        .iter()
-        .filter(|g| user.groups.contains(&g.id))
-        .flat_map(|g| g.rights.iter().cloned())
-        .collect();
+    let mut out: Vec<String> = match &user.rights {
+        Some(given) => given.clone(),
+        None => ALL
+            .read()
+            .unwrap()
+            .iter()
+            .filter(|g| user.groups.contains(&g.id))
+            .flat_map(|g| g.rights.iter().cloned())
+            .collect(),
+    };
     let order: Vec<&str> = crate::roles::PERMS.iter().map(|p| p.0).collect();
     out.sort_by_key(|p| order.iter().position(|k| k == p).unwrap_or(usize::MAX));
     out.dedup();
@@ -340,6 +346,15 @@ async fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_rights_given_by_the_core_are_the_ones_shown() {
+        let mut u = crate::auth::test_user("ann", false, &["g-core"]);
+        u.rights = Some(vec!["clips.access".into(), "x.unknown".into()]);
+        assert_eq!(rights_of(&u), vec!["clips.access".to_string(), "x.unknown".to_string()]);
+        u.rights = Some(Vec::new());
+        assert!(rights_of(&u).is_empty(), "the Core gives none: none");
+    }
 
     #[test]
     fn rights_by_core_groups() {
