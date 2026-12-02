@@ -118,7 +118,9 @@ async fn open_raw(rec: &Arc<Rec>) -> Option<crate::recorder::core_in::Recording>
         return None;
     }
     tokio::task::spawn_blocking(move || {
-        crate::core::core().proxy_of(cfg.url.trim())?;
+        if !crate::core::core().encodes(cfg.url.trim()) {
+            return None;
+        }
         crate::recorder::core_in::open(&cfg).ok()
     })
     .await

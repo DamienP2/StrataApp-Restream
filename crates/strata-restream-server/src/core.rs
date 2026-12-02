@@ -36,6 +36,14 @@ pub struct Source {
     pub proxy: Option<String>,
 }
 
+impl Source {
+    /// Le Core encode lui-même son relais (il a un aperçu, et ce n'est pas un flux réseau, dont
+    /// le relais est le flux d'origine). Un flux réseau n'a en MXL que sa première piste son.
+    pub fn encoded_by_core(&self) -> bool {
+        self.proxy.is_some() && self.kind != "stream"
+    }
+}
+
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct SourceList {
@@ -332,6 +340,13 @@ impl Core {
         self.sources().ok()?.sources.iter().find(|s| s.key == key)?.proxy.clone()
     }
 
+    /// Une source dont le Core encode lui-même le relais (SDI, ST 2110, NDI, mire) : ses images
+    /// brutes et son son s'écrivent en MXL au même instant, et se lisent tels quels. Pas un flux
+    /// réseau, même s'il a un aperçu : en MXL, son image et son son n'avancent pas du même pas.
+    pub fn encodes(&self, key: &str) -> bool {
+        self.sources().ok().is_some_and(|l| l.sources.iter().any(|s| s.key == key && s.encoded_by_core()))
+    }
+
     /// Ce que le Core voit et entend d'une source dont il encode le relais (noire, figée, muette),
     /// en ce moment ; None : il ne l'encode pas.
     pub fn content_of(&self, key: &str) -> Option<(bool, bool, bool)> {
@@ -386,6 +401,15 @@ pub fn encode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_the_core_encodes_is_read_raw() {
+        let src = |kind: &str, proxy: bool| Source { kind: kind.into(), proxy: proxy.then(|| "tcp://127.0.0.1:21001".to_string()), ..Default::default() };
+        assert!(src("sdi", true).encoded_by_core() && src("pattern", true).encoded_by_core() && src("ndi", true).encoded_by_core());
+        // Un flux réseau a un aperçu depuis le Core 0.5.52, mais se lit toujours par son relais.
+        assert!(!src("stream", true).encoded_by_core());
+        assert!(!src("sdi", false).encoded_by_core());
+    }
 
     #[test]
     fn helpers() {
