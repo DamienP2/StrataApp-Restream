@@ -1,0 +1,14 @@
+# Copie de crates/strata-mxl du Core, au commit c8427f314cc905e484bb3ca550c35b6ccdac2e08.
+# Le dépôt du Core est privé : le build ne peut pas y prendre ce crate. Voir vendor/README.md.
+[package]
+name = "strata-mxl"
+description = "Les flux vidéo du serveur en MXL (Media eXchange Layer, EBU DMF) : écrits par le Core, lus par les applis."
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+publish = false
+
+[dependencies]
+mxl = { git = "https://github.com/dmf-mxl/mxl", rev = "ce5ac2bffa5d", features = ["mxl-not-built"] }
+uuid = { version = "1", features = ["v4", "v5", "serde"] }
+serde_json = { version = "1", features = ["preserve_order"] }

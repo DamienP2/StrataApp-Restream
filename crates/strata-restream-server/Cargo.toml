@@ -31,7 +31,7 @@ gethostname = "1"
 sysinfo = { version = "0.37", default-features = false, features = ["system", "disk"] }
 libc = "0.2"
 # MXL (the Core's sources and the Streamer's programme): the Core's crate, libmxl loaded at run time.
-strata-mxl = { git = "https://github.com/DamienP2/Strata-Core", rev = "c8427f314cc905e484bb3ca550c35b6ccdac2e08" }
+strata-mxl = { path = "../../vendor/strata-mxl" }
 
 [build-dependencies]
 flate2 = "1"
