@@ -490,8 +490,9 @@ async fn record_once(m: &Arc<Manager>, rec: &Arc<Rec>, cfg: &RecorderConfig, cfg
         let waited = std::time::Instant::now();
         loop {
             let key = cfg.url.trim().to_string();
-            let settling = tokio::task::spawn_blocking(move || crate::core::core().settling_of(&key)).await.unwrap_or(false);
-            if !settling || waited.elapsed() > Duration::from_secs(60) {
+            let (settling, unplugged) = tokio::task::spawn_blocking(move || crate::core::core().reception_of(&key)).await.unwrap_or((false, false));
+            // Débranchée par le contrôleur NMOS : attendue tant qu'elle n'est pas rebranchée.
+            if !unplugged && (!settling || waited.elapsed() > Duration::from_secs(60)) {
                 break;
             }
             tokio::select! {

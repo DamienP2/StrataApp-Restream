@@ -402,6 +402,8 @@ pub struct Status {
     /// begun to read it again): shown as « reception in progress » rather than a picture that
     /// comes and goes.
     pub settling: bool,
+    /// A 2110 receiver of the Core that the NMOS controller has disconnected: « not connected ».
+    pub disconnected: bool,
 }
 
 /// What the preview sees in the picture and hears in the sound: since when (server time, ms).
@@ -923,9 +925,13 @@ impl Manager {
                 }
                 let tz = m.tz();
                 let now_t = now_ms();
-                // The Core's sources whose reception is not steady yet (one request for all).
-                let unsettled: std::collections::HashSet<String> = tokio::task::spawn_blocking(|| {
-                    crate::core::core().sources().map(|l| l.sources.iter().filter(|s| s.settling).map(|s| s.key.clone()).collect()).unwrap_or_default()
+                // The Core's sources whose reception is not steady yet, and those disconnected by
+                // NMOS (one request for all).
+                type Keys = std::collections::HashSet<String>;
+                let (unsettled, unplugged): (Keys, Keys) = tokio::task::spawn_blocking(|| {
+                    let Ok(l) = crate::core::core().sources() else { return Default::default() };
+                    let keys = |f: fn(&crate::core::Source) -> bool| l.sources.iter().filter(|s| f(s)).map(|s| s.key.clone()).collect();
+                    (keys(|s| s.settling), keys(|s| s.disconnected))
                 })
                 .await
                 .unwrap_or_default();
@@ -945,6 +951,7 @@ impl Manager {
                     st.slot = slot;
                     st.next_slot = next;
                     st.settling = cfg.protocol == Protocol::Core && unsettled.contains(cfg.url.trim());
+                    st.disconnected = cfg.protocol == Protocol::Core && unplugged.contains(cfg.url.trim());
                 }
                 m.sample_nic_load(2.0);
                 tick += 1;
@@ -1219,7 +1226,7 @@ impl Manager {
         let extra_audio = runs.iter().rev().find_map(|r| r.meta.media.as_ref()).map(|m| m.audio_tracks.saturating_sub(1).min(PREVIEW_EXTRA)).unwrap_or(0);
         let rec = Arc::new(Rec {
             id: c.id.clone(),
-            status: Mutex::new(Status { id: c.id.clone(), state: State::Off, since: now_ms(), message: String::new(), media: None, bitrate: 0, oldest: None, newest: None, bytes: 0, loop_from: None, loop_bytes: 0, space_limited: false, measured: 0, on_air: None, next: None, slot: None, next_slot: None, lost: 0, damaged: 0, preview_lag: 0, preview_dropped: false, black_since: None, frozen_since: None, silent_since: None, settling: false }),
+            status: Mutex::new(Status { id: c.id.clone(), state: State::Off, since: now_ms(), message: String::new(), media: None, bitrate: 0, oldest: None, newest: None, bytes: 0, loop_from: None, loop_bytes: 0, space_limited: false, measured: 0, on_air: None, next: None, slot: None, next_slot: None, lost: 0, damaged: 0, preview_lag: 0, preview_dropped: false, black_since: None, frozen_since: None, silent_since: None, settling: false, disconnected: false }),
             cfg: watch::channel(c).0,
             runs: RwLock::new(runs),
             stop: watch::channel(false).0,

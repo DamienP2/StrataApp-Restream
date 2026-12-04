@@ -16,6 +16,7 @@ export const business: Record<string, string> = {
   Recording: 'En enregistrement',
   'No signal': 'Sans signal',
   'Reception in progress': 'Réception en cours',
+  'Not connected': 'Non connecté',
   'No recorder': 'Aucune source',
   'No match': 'Aucun résultat',
   'Waiting for the source': 'En attente de la source',

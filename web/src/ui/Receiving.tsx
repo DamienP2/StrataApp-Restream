@@ -6,12 +6,20 @@
 import { t } from '../i18n';
 import type { RecorderStatus } from '../types';
 
-/** The source is connecting here, or its reception is not steady yet in the Core. */
+/** The source is connecting here, or its reception is not steady yet in the Core, or the NMOS
+ * controller has disconnected it (« not connected »). */
 export function receiving(st?: RecorderStatus): boolean {
-  return !!st && (st.state === 'starting' || !!st.settling);
+  return !!st && (st.state === 'starting' || !!st.settling || !!st.disconnected);
 }
 
-export function Receiving({ compact = false }: { compact?: boolean }) {
+/** `off`: a 2110 receiver of the Core that the NMOS controller has disconnected. */
+export function Receiving({ compact = false, off = false }: { compact?: boolean; off?: boolean }) {
+  if (off)
+    return (
+      <span className={compact ? 'rx-wait compact' : 'rx-wait'} role="status" data-tip={compact ? t('Not connected') : undefined}>
+        {compact ? <i className="rx-off" /> : <span>{t('Not connected')}</span>}
+      </span>
+    );
   return (
     <span className={compact ? 'rx-wait compact' : 'rx-wait'} role="status" data-tip={compact ? t('Reception in progress') : undefined}>
       <i className="rx-spin" />

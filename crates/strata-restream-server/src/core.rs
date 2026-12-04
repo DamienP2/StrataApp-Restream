@@ -37,6 +37,9 @@ pub struct Source {
     /// Sa réception n'est pas encore stable (elle part, ou le Core vient de relancer sa lecture) :
     /// montrée comme « réception en cours », et pas encore enregistrée.
     pub settling: bool,
+    /// Un récepteur ST 2110 que le contrôleur NMOS a débranché : gardé dans la liste, sans image
+    /// tant qu'il n'est pas rebranché. Montré « Non connecté », pas enregistré.
+    pub disconnected: bool,
 }
 
 impl Source {
@@ -339,9 +342,10 @@ impl Core {
 
     /// L'aperçu que le Core encode avec le relais d'une source (`tcp://127.0.0.1:<port>`, en TS) :
     /// recopié ici à côté de l'enregistrement, au lieu de décoder celui-ci pour en refaire un.
-    /// La réception de cette source n'est pas encore stable (voir `Source::settling`).
-    pub fn settling_of(&self, key: &str) -> bool {
-        self.sources().ok().is_some_and(|l| l.sources.iter().any(|s| s.key == key && s.settling))
+    /// La réception de cette source : pas encore stable (`settling`), débranchée par NMOS
+    /// (`disconnected`).
+    pub fn reception_of(&self, key: &str) -> (bool, bool) {
+        self.sources().ok().and_then(|l| l.sources.iter().find(|s| s.key == key).map(|s| (s.settling, s.disconnected))).unwrap_or_default()
     }
 
     pub fn proxy_of(&self, key: &str) -> Option<String> {

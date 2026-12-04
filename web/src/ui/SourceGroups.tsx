@@ -43,7 +43,7 @@ function Line({ rec, on, air, onPick }: { rec: Recorder; on: boolean; air: numbe
       pic={
         <>
           {pic.src ? <img src={pic.src} alt="" loading="lazy" onError={pic.onError} /> : null}
-          {receiving(st) && <Receiving compact />}
+          {receiving(st) && <Receiving compact off={st?.disconnected} />}
         </>
       }
       logo={<RecLogo rec={rec} size="sm" />}

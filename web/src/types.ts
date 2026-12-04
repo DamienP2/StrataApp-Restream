@@ -105,6 +105,8 @@ export interface RecorderStatus {
   /** The server is short of CPU: the preview's delay behind the recording (s), and whether it dropped some of the stream lately. */
   /** A source of the Core whose reception is not steady yet (it starts, or is read again). */
   settling?: boolean;
+  /** A 2110 receiver of the Core that the NMOS controller has disconnected. */
+  disconnected?: boolean;
   previewLag: number;
   previewDropped: boolean;
   /** The picture black or frozen, the sound silent: since (server time, ms). */
