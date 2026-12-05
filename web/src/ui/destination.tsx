@@ -3,7 +3,7 @@
 import { locale, t } from '../i18n';
 import { mbps, type DestProtocol, type Destination } from '../streams';
 
-export const PROTO_LABEL: Record<DestProtocol, string> = { rtmp: 'RTMP', rtmps: 'RTMPS', srt: 'SRT', ndi: 'NDI', sdi: 'SDI' };
+export const PROTO_LABEL: Record<DestProtocol, string> = { rtmp: 'RTMP', rtmps: 'RTMPS', srt: 'SRT', ndi: 'NDI', sdi: 'SDI', '2110': 'ST 2110' };
 
 /** The encoding, in a few words. */
 export function encodingOf(d: Destination): string {

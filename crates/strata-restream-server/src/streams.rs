@@ -252,9 +252,9 @@ fn core_destinations() -> Option<Vec<Value>> {
 /// A destination of the Core, as the Streamer uses it.
 fn from_core(v: &Value) -> Destination {
     let url = v["url"].as_str().unwrap_or("").to_string();
-    // Une sortie NDI ou SDI du Core : pas d'adresse ni de clé, le Core l'envoie telle quelle.
+    // Une sortie NDI, SDI ou ST 2110 du Core : pas d'adresse ni de clé, le Core l'envoie telle quelle.
     let kind = v["kind"].as_str().unwrap_or("stream");
-    if kind == "ndi" || kind == "sdi" {
+    if kind == "ndi" || kind == "sdi" || kind == "2110" {
         return Destination {
             id: v["id"].as_str().unwrap_or("").to_string(),
             name: v["name"].as_str().unwrap_or("").to_string(),

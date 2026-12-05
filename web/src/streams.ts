@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react';
 import { api, useChanged } from './store';
 
-export type DestProtocol = 'rtmp' | 'rtmps' | 'srt' | 'ndi' | 'sdi';
+export type DestProtocol = 'rtmp' | 'rtmps' | 'srt' | 'ndi' | 'sdi' | '2110';
 
 export interface Destination {
   id: string;
