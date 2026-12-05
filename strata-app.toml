@@ -7,13 +7,17 @@ access = "/strata/access"
 settings = "/strata/settings"
 
 [requires]
-core = ">=0.5.28, <1"
+core = ">=0.5.96, <1"
 
 [run]
 command = "bin/strata-restream"
 
 [outputs]
 name = "Destinations"
+
+[mos]
+kind = "stream"
+channels = "/strata/mos/channels"
 
 [[rights]]
 id = "stream.access"

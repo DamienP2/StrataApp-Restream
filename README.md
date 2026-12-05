@@ -33,6 +33,9 @@ son adresse d'écoute (`STRATA_APP_BIND`), son dossier de données (`STRATA_APP_
 (`STRATA_CORE_URL`), le domaine et la bibliothèque MXL (`STRATA_MXL_DOMAIN`, `STRATA_MXL_LIB`). Il faut
 FFmpeg sur le serveur.
 
+Pour la rédaction (Strata Newsroom), Restream est un connecteur (`[mos] kind = "stream"`) : ses
+destinations sont les canaux qu'une régie se réserve (`GET /strata/mos/channels`).
+
 Une release : `restream-<version>-linux-x86_64.tar.gz` (`bin/strata-restream`, la fiche), avec
 `release.json` et `SHA256SUMS` ; le Core l'installe depuis sa Bibliothèque.
 

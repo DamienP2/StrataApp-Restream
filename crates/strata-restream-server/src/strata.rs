@@ -18,7 +18,18 @@ use crate::{
 };
 
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/strata/settings", get(get_settings).put(put_settings)).route("/strata/changed", post(changed))
+    Router::new()
+        .route("/strata/settings", get(get_settings).put(put_settings))
+        .route("/strata/changed", post(changed))
+        .route("/strata/mos/channels", get(mos_channels))
+}
+
+/// The destinations, for the control rooms of the newsroom: the Core lists them with the
+/// connectors, and a control room keeps the ones it streams to.
+async fn mos_channels(State(s): State<Shared>) -> Json<Value> {
+    let mut list: Vec<(String, String)> = s.streams.list().into_iter().map(|d| (d.id, d.name)).collect();
+    list.sort_by_key(|d| d.1.to_lowercase());
+    Json(json!({ "channels": list.iter().map(|(id, name)| json!({ "id": id, "name": name })).collect::<Vec<_>>() }))
 }
 
 /// The Core changed what it sets for Restream: its destinations are read again at each use.
