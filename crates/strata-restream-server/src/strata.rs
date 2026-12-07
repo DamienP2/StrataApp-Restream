@@ -32,10 +32,14 @@ async fn mos_channels(State(s): State<Shared>) -> Json<Value> {
     Json(json!({ "channels": list.iter().map(|(id, name)| json!({ "id": id, "name": name })).collect::<Vec<_>>() }))
 }
 
-/// The Core changed what it sets for Restream: its destinations are read again at each use.
+/// The Core changed what it sets for Restream (rights, groups, access, destinations): what it said
+/// is read again at the next use, and the open pages reconnect, each with its person's rights as
+/// they are now, without being reloaded. What runs (a live) goes on: only what is asked from now
+/// on is checked against the new rights.
 async fn changed(State(s): State<Shared>) -> StatusCode {
-    // Ce que chacun peut voir ou faire a pu changer (droits, groupes, accès) : les pages ouvertes
-    // se reconnectent, et reçoivent les droits du moment de chacun sans être rechargées.
+    crate::core::core().forget();
+    crate::streams::forget_core_destinations();
+    s.changed("destinations");
     crate::ws::reconnect_all(&s);
     StatusCode::NO_CONTENT
 }

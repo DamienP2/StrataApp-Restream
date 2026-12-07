@@ -858,10 +858,11 @@ fn channel_peaks(said: &str) -> Vec<f64> {
 }
 
 /// The free space where clips are made (the Extraction says when one would not fit).
-async fn space(State(s): State<Shared>, CurrentUser(_me): CurrentUser) -> Json<Value> {
+async fn space(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
+    require(me.can("clips.access"))?;
     let dir = s.clips.dir();
     let free = crate::api::blocking(move || crate::recorder::disk_space(&dir).map(|(_, f)| f)).await.ok().flatten();
-    Json(json!({ "free": free }))
+    Ok(Json(json!({ "free": free })))
 }
 
 /// The clips this account sees: its own, those shared with it (an admin: all), each with who

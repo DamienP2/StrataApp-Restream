@@ -1058,6 +1058,9 @@ pub fn routes() -> Router<Shared> {
 /// For an admin: every place (passwords masked), with its last result; for the others: those
 /// they may send to, and those clips go to by themselves (their name, kind, where).
 async fn list_targets(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> Json<Value> {
+    if !me.can("clips.access") {
+        return Json(Value::Array(Vec::new()));
+    }
     let all = s.sends.targets.lock().unwrap().clone();
     // Each place's last send ended: (when, ok, what it said).
     let mut last: HashMap<String, (i64, bool, String)> = HashMap::new();
@@ -1258,7 +1261,7 @@ async fn send(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Js
 
 /// Who may act on a send: who asked for it, the maker of its clip (sent by itself), an admin.
 fn may_act(s: &Shared, me: &User, x: &Send) -> bool {
-    me.is_admin() || x.by == me.id || (x.by.is_empty() && s.clips.owned_ids(me).contains(&x.clip))
+    me.is_admin() || (me.can("clips.access") && (x.by == me.id || (x.by.is_empty() && s.clips.owned_ids(me).contains(&x.clip))))
 }
 
 async fn retry(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {

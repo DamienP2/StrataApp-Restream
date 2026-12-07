@@ -273,7 +273,8 @@ pub fn routes() -> Router<Shared> {
 
 /// Every account sees the groups (to share a clip with one); only admins see their members and
 /// what they give.
-async fn get_all(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> Json<Vec<Group>> {
+async fn get_all(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Vec<Group>>> {
+    require(me.can("stream.access"))?;
     let mut all = crate::api::blocking({
         let s = s.clone();
         move || list(&s)
@@ -287,7 +288,7 @@ async fn get_all(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> Json<
             (g.sources, g.sends, g.dests) = Default::default();
         }
     }
-    Json(all)
+    Ok(Json(all))
 }
 
 /// What a group of the Core gives here.
@@ -371,10 +372,9 @@ mod tests {
         let both = crate::auth::test_user("both", false, &["g-op", "g-st"]);
         let boss = crate::auth::test_user("boss", true, &[]);
         let none = crate::auth::test_user("none", false, &["unknown"]);
-        assert!(
-            op.can("cut.make") && op.can("cut.send") && !op.can("stream.run.own"),
-            "older rights upgraded"
-        );
+        assert!(op.can("stream.access") && !op.can("stream.run.own"), "older rights upgraded");
+        // Those of LiveCut's clips and cut: not Restream's, the admins' only.
+        assert!(!op.can("cut.make") && !op.can("cut.send"), "rights Restream does not declare");
         assert!(st.can("stream.run.own") && !st.can("cut.make"));
         assert!(boss.can("clips.all.delete") && sees_source(&boss, "z"));
         assert!(!none.can("cut.access") && !sees_source(&none, "a"));

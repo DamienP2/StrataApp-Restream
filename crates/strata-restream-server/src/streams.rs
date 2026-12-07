@@ -227,11 +227,21 @@ fn core_output(d: &Destination, source: &str, label: &str, fps: Option<f64>) -> 
     })
 }
 
+/// The Core's destinations, as last read (when, what).
+static CORE_DESTS: Mutex<Option<(std::time::Instant, Option<Vec<Value>>)>> = Mutex::new(None);
+
+/// The Core said what it sets changed: its destinations are read again at the next use (the last
+/// ones kept if it does not answer).
+pub fn forget_core_destinations() {
+    if let Some(x) = CORE_DESTS.lock().unwrap().as_mut() {
+        x.0 = std::time::Instant::now().checked_sub(Duration::from_secs(3600)).unwrap_or_else(std::time::Instant::now);
+    }
+}
+
 /// The Core's destinations Restream may use (Strata Core › Restream › Destinations), read again
 /// after 2 s; None: an older Core (Restream's own list then).
 fn core_destinations() -> Option<Vec<Value>> {
-    static C: Mutex<Option<(std::time::Instant, Option<Vec<Value>>)>> = Mutex::new(None);
-    if let Some((t, v)) = C.lock().unwrap().as_ref() {
+    if let Some((t, v)) = CORE_DESTS.lock().unwrap().as_ref() {
         if t.elapsed() < Duration::from_secs(2) {
             return v.clone();
         }
@@ -243,9 +253,9 @@ fn core_destinations() -> Option<Vec<Value>> {
         Err(e) if e.contains("404") => None,
         // The Core not answering now: what it last said, else none (never Restream's own list,
         // which it may not allow).
-        Err(_) => Some(C.lock().unwrap().as_ref().and_then(|(_, v)| v.clone()).unwrap_or_default()),
+        Err(_) => Some(CORE_DESTS.lock().unwrap().as_ref().and_then(|(_, v)| v.clone()).unwrap_or_default()),
     };
-    *C.lock().unwrap() = Some((std::time::Instant::now(), v.clone()));
+    *CORE_DESTS.lock().unwrap() = Some((std::time::Instant::now(), v.clone()));
     v
 }
 
@@ -1246,7 +1256,7 @@ async fn stop(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(des
 
 /// Every stream of a source ("Tout arrêter") this account may stop.
 async fn stop_source(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Json<StopSource>) -> ApiResult<Json<Value>> {
-    require(me.can("stream.run.own") || me.can("stream.run.all"))?;
+    require((me.can("stream.run.own") || me.can("stream.run.all")) && crate::groups::sees_source(&me, &b.source))?;
     for (dest, by) in s.streams.of_source(&b.source) {
         if may_stop(&me, &by) {
             s.streams.end(&dest);

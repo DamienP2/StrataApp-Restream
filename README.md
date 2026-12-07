@@ -33,6 +33,14 @@ son adresse d'écoute (`STRATA_APP_BIND`), son dossier de données (`STRATA_APP_
 (`STRATA_CORE_URL`), le domaine et la bibliothèque MXL (`STRATA_MXL_DOMAIN`, `STRATA_MXL_LIB`). Il faut
 FFmpeg sur le serveur.
 
+Droits (`[[rights]]`, donnés par le Core dans `X-Strata-Rights`) : `stream.access` (ouvrir Restream),
+`stream.mixer` (le programme : image, habillage, pages web), `stream.run.own` / `stream.run.all`
+(lancer et arrêter ses lives, ceux des autres). Chaque route les vérifie ; un droit que Restream ne
+déclare pas (clips, découpe, régie, hérités de LiveCut) n'est qu'aux administrateurs. Quand le Core
+dit que les accès ont changé (`POST /strata/changed`), Restream relit ce que le Core lui a dit et les
+pages ouvertes se reconnectent avec les droits du moment, sans être rechargées (et relisent leurs
+droits toutes les 30 s) ; un live lancé continue.
+
 Pour la rédaction (Strata Newsroom), Restream est un connecteur (`[mos] kind = "stream"`) : ses
 destinations sont les canaux qu'une régie se réserve (`GET /strata/mos/channels`).
 

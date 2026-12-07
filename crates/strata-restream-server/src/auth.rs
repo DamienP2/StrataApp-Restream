@@ -79,10 +79,14 @@ impl User {
         }
     }
     /// May this account do this (`crate::roles::PERMS`)? An admin may do everything; the others
-    /// what their groups give.
+    /// what their groups give, among the rights Restream declares (`strata-app.toml`): one it does
+    /// not declare (those of the clips, the cut, the control room, kept from LiveCut) is the admins'.
     pub fn can(&self, perm: &str) -> bool {
         if self.is_admin() {
             return true;
+        }
+        if !crate::roles::declared(perm) {
+            return false;
         }
         match &self.rights {
             Some(r) => r.iter().any(|x| x == perm),
@@ -332,6 +336,13 @@ mod tests {
             ("Ann Lévy", false, 2)
         );
         assert_eq!(u.role(), Role::Viewer);
+        // The rights the Core gives, among those Restream declares; an admin: all.
+        h.insert("x-strata-rights", "stream.access,clips.access,stream.mixer".parse().unwrap());
+        let u = User::from_headers(&h).unwrap();
+        assert!(u.can("stream.access") && u.can("stream.mixer") && !u.can("stream.run.own"));
+        assert!(!u.can("clips.access"), "not declared by Restream: the admins'");
+        h.insert("x-strata-admin", "1".parse().unwrap());
+        assert!(User::from_headers(&h).unwrap().can("clips.access"));
         assert_eq!(decode("100%"), "100%");
     }
 }

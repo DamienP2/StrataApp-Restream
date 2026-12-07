@@ -285,6 +285,18 @@ impl Core {
         Ok(v)
     }
 
+    /// Ce que le Core a dit est relu à la prochaine demande (il a dit que ça a changé) ; le dernier
+    /// connu reste, si le Core ne répond pas.
+    pub fn forget(&self) {
+        let long_ago = Instant::now().checked_sub(Duration::from_secs(3600)).unwrap_or_else(Instant::now);
+        let mut c = self.cache.lock().unwrap();
+        let c = &mut *c;
+        for t in [c.sources.as_mut().map(|x| &mut x.0), c.shared.as_mut().map(|x| &mut x.0), c.people.as_mut().map(|x| &mut x.0)].into_iter().flatten() {
+            *t = long_ago;
+        }
+        c.status.clear();
+    }
+
     /// Les groupes et les comptes du Core (gardés 10 s ; le dernier connu si le Core ne répond pas).
     pub fn people(&self) -> Arc<People> {
         let old = self.cache.lock().unwrap().people.clone();

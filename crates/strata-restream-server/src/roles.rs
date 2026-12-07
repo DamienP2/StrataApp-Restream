@@ -51,6 +51,11 @@ pub fn upgraded(list: &[String]) -> Vec<String> {
     out
 }
 
+/// A right Restream declares to the Core (`strata-app.toml`, the same as `PERMS`).
+pub fn declared(p: &str) -> bool {
+    PERMS.iter().any(|x| x.0 == p)
+}
+
 /// Every right (an admin's).
 pub fn all() -> Vec<String> {
     PERMS.iter().map(|p| p.0.to_string()).collect()

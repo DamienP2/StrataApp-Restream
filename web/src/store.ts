@@ -188,6 +188,8 @@ export const useApp = create<AppStore>((set, get) => ({
         const auth = await api<AuthState>('GET', '/api/auth/state');
         applyUser(auth.user);
         set({ auth });
+        // The rights read again now and then, should the Core's word that they changed be missed.
+        setInterval(() => void recheck(set, get), 30_000);
         return;
       } catch {
         await new Promise((r) => setTimeout(r, 2000));
