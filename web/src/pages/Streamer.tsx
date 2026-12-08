@@ -409,7 +409,7 @@ function DestPanel({ rec, dests, streams, failed }: { rec: Recorder; dests: Dest
                       <span className="mono">
                         {hm(nx.start)}–{hm(nx.end)}
                       </span>
-                      <b>{nameOf(nx.source)}</b>
+                      <b>{nx.name || nameOf(nx.source)}</b>
                       <small>{t('in {in}', { in: inMinutes(nx.start - serverNow()) })}</small>
                     </div>
                   ) : null;

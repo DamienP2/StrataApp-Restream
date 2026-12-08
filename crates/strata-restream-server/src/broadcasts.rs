@@ -38,6 +38,8 @@ pub struct Broadcast {
     pub id: String,
     pub destination: String,
     pub source: String,
+    /// Its name (optional): shown in the Control Room.
+    pub name: String,
     /// One day (YYYY-MM-DD); empty when it repeats.
     pub date: String,
     /// Repeated on these days: 1 = Monday … 7 = Sunday.
@@ -56,7 +58,7 @@ pub struct Broadcast {
 impl Broadcast {
     /// Its times, as a recorder's slot has them.
     fn slot(&self) -> Slot {
-        Slot { id: self.id.clone(), recorder: self.source.clone(), name: String::new(), date: self.date.clone(), days: self.days.clone(), start: self.start.clone(), end: self.end.clone(), enabled: self.enabled, by: self.by.clone() }
+        Slot { id: self.id.clone(), recorder: self.source.clone(), name: self.name.clone(), date: self.date.clone(), days: self.days.clone(), start: self.start.clone(), end: self.end.clone(), enabled: self.enabled, by: self.by.clone() }
     }
 
     fn times(&self, tz: &jiff::tz::TimeZone, from: i64, to: i64) -> Vec<(i64, i64)> {
@@ -240,11 +242,11 @@ async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(r): Q
     let tz = s.streams.tz();
     let now = now_ms();
     let all: Vec<Broadcast> = s.streams.plan.all().into_iter().filter(|b| sees(&me, &b.destination, &b.source)).collect();
-    let occ: Vec<Value> = all.iter().flat_map(|b| b.times(&tz, from, to).into_iter().map(move |(a, e)| json!({"id": b.id, "destination": b.destination, "source": b.source, "start": a, "end": e, "enabled": b.enabled}))).collect();
+    let occ: Vec<Value> = all.iter().flat_map(|b| b.times(&tz, from, to).into_iter().map(move |(a, e)| json!({"id": b.id, "destination": b.destination, "source": b.source, "name": b.name, "start": a, "end": e, "enabled": b.enabled}))).collect();
     let next: Vec<Value> = {
         let mut n: Vec<(i64, i64, &Broadcast)> = all.iter().filter(|b| b.enabled).filter_map(|b| b.times(&tz, now, now + 8 * 86_400_000).into_iter().find(|&(_, e)| e > now).map(|(a, e)| (a, e, b))).collect();
         n.sort_by_key(|x| x.0);
-        n.into_iter().map(|(a, e, b)| json!({"id": b.id, "destination": b.destination, "source": b.source, "start": a, "end": e, "repeat": b.date.is_empty()})).collect()
+        n.into_iter().map(|(a, e, b)| json!({"id": b.id, "destination": b.destination, "source": b.source, "name": b.name, "start": a, "end": e, "repeat": b.date.is_empty()})).collect()
     };
     let aired: Vec<Aired> = s.streams.plan.aired.lock().unwrap().iter().filter(|x| x.to > from && x.from < to && sees(&me, &x.destination, &x.source)).cloned().collect();
     Ok(Json(json!({
@@ -267,6 +269,7 @@ fn check(s: &Shared, me: &User, mut b: Broadcast, old: Option<&Broadcast>) -> Ap
         x
     };
     slot.validate().map_err(bad)?;
+    b.name = slot.name;
     b.date = slot.date;
     b.days = slot.days;
     b.key = b.key.trim().to_string();
@@ -350,6 +353,24 @@ mod tests {
         assert_eq!(p.current(&tz, day + 10 * 3_600_000 + 5).len(), 1);
         assert!(p.current(&tz, day + 11 * 3_600_000).is_empty());
         assert_eq!(p.next_change(&tz, day), Some(day + 10 * 3_600_000));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn across_midnight() {
+        let dir = std::env::temp_dir().join(format!("rs-bc3-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let p = Plan::load(&dir);
+        let tz = jiff::tz::TimeZone::UTC;
+        // Monday 2026-11-16, 23:30 → Tuesday 01:00.
+        let day = 1_794_787_200_000;
+        let h = 3_600_000;
+        p.put(Broadcast { id: "n".into(), destination: "d".into(), source: "s".into(), name: "Nuit".into(), days: vec![1], start: "23:30".into(), end: "01:00".into(), enabled: true, ..Default::default() }).unwrap();
+        assert_eq!(p.all()[0].times(&tz, day, day + 2 * 86_400_000), vec![(day + 23 * h + h / 2, day + 25 * h)]);
+        // Still on air on Tuesday after midnight, over at 01:00.
+        assert_eq!(p.current(&tz, day + 24 * h + h / 2).len(), 1);
+        assert!(p.current(&tz, day + 25 * h).is_empty());
+        assert_eq!(p.next_change(&tz, day + 24 * h), Some(day + 25 * h));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

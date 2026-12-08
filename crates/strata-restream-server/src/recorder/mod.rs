@@ -1454,6 +1454,41 @@ impl Manager {
         crate::groups::set_source_keys(keys);
     }
 
+    /// The programme guide the Core reads in a network stream (the programme now and the next
+    /// one, DVB EIT): taken into each source's guide, whether it records or not, so that the
+    /// Control Room offers its programmes. Blocking (asks the Core).
+    pub fn core_epg(&self) {
+        for r in self.recs() {
+            let c = r.config();
+            if c.protocol != Protocol::Core || !c.url.starts_with("stream-in/") {
+                continue;
+            }
+            let Ok(v) = crate::core::core().status(&c.url) else { continue };
+            let epg = &v["stream"]["epg"];
+            let event = |e: &Value| -> Option<epg::Event> {
+                let start = e["start"].as_f64()? * 1000.0;
+                let dur = e["duration"].as_f64()? * 1000.0;
+                let name = e["name"].as_str().unwrap_or("").trim().to_string();
+                (!name.is_empty() && dur > 0.0).then(|| epg::Event { id: (start / 1000.0) as u32 as u16, start, end: start + dur, name, text: e["text"].as_str().unwrap_or("").to_string() })
+            };
+            let events: Vec<epg::Event> = [event(&epg["now"]), event(&epg["next"])].into_iter().flatten().collect();
+            if events.is_empty() {
+                continue;
+            }
+            let mut g = r.epg.lock().unwrap();
+            g.add(events);
+            g.trim(now_ms() as f64, c.loop_hours.max(24));
+            if g.changed {
+                g.changed = false;
+                let path = epg::path(&self.data_dir, &c.id);
+                if let Some(dir) = path.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let _ = crate::paths::write_json(&path, &g.events, false);
+            }
+        }
+    }
+
     pub fn create(self: &Arc<Self>, mut c: RecorderConfig) -> Result<Value, String> {
         c.id = crate::api::new_id();
         c.normalize();

@@ -117,6 +117,8 @@ export interface NextBroadcast {
   id: string;
   destination: string;
   source: string;
+  /** Its name (optional). */
+  name?: string;
   start: number;
   end: number;
   repeat?: boolean;

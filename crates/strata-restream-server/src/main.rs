@@ -308,6 +308,9 @@ pub async fn serve(args: RunArgs, stop_rx: watch::Receiver<bool>) -> anyhow::Res
                 if let Ok(Ok(list)) = tokio::task::spawn_blocking(|| core::core().sources()).await {
                     recs.sync_core(&list, &own);
                 }
+                // The guides the Core reads in the network streams (the Control Room).
+                let r2 = recs.clone();
+                let _ = tokio::task::spawn_blocking(move || r2.core_epg()).await;
                 tokio::time::sleep(std::time::Duration::from_secs(10)).await;
             }
         });
