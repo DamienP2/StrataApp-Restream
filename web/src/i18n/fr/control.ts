@@ -11,6 +11,9 @@ export const control: Record<string, string> = {
   'Stop the live to {name}?': 'Arrêter le direct vers {name} ?',
   'every week': 'chaque semaine',
   'since {t}': 'depuis {t}',
+  'A broadcast is programmed on “{name}”': 'Une diffusion est programmée sur « {name} »',
+  'In {in}, at {at}, “{source}” will replace “{now}” on this destination.': 'Dans {in}, à {at}, « {source} » remplacera « {now} » sur cette destination.',
+  'in {in}': 'dans {in}',
   // Server messages
   'another broadcast is programmed at this time on this destination': 'Une autre diffusion est programmée à cette heure sur cette destination',
   'no such broadcast': 'Cette diffusion n’existe plus',

@@ -19,7 +19,7 @@ import { Field } from '../settings/ui';
 import { Dropdown } from '../ui/Dropdown';
 import { ProtoTag, PROTO_LABEL } from '../ui/destination';
 import { Segmented } from '../ui/fields';
-import { confirmDialog, promptDialog } from '../ui/dialogs';
+import { confirmDialog } from '../ui/dialogs';
 import { RecLogo } from '../ui/RecLogo';
 import { showError } from '../ui/serverError';
 import { usePicture } from '../ui/SourceGroups';
@@ -120,7 +120,6 @@ export function ControlRoom() {
 
   const program = can.has(user, 'control.slots.own') || can.has(user, 'control.slots.all');
   const mayEdit = (b: Broadcast) => can.has(user, 'control.slots.all') || (can.has(user, 'control.slots.own') && b.by === user?.id);
-  const mayStart = can.has(user, 'stream.run.own') || can.has(user, 'stream.run.all');
   const mayStop = (s: StreamInfo) => can.has(user, 'stream.run.all') || (can.has(user, 'stream.run.own') && s.byId === user?.id);
 
   const list = (dests ?? []).filter((d) => d.protocol === 'rtmp' || d.protocol === 'rtmps' || d.protocol === 'srt');
@@ -139,15 +138,6 @@ export function ControlRoom() {
   const go = (n: number) => setAnchor(midnight(anchor + n * (view === 'week' ? 7 : 1) * DAY + 12 * HOUR, timezone));
   const range = view === 'week' ? `${dayLabel(from, timezone, { day: 'numeric', month: 'short' })} – ${dayLabel(to - HOUR, timezone, { day: 'numeric', month: 'short' })}` : dayLabel(from, timezone, { weekday: 'long', day: 'numeric', month: 'long' });
 
-  const start = async (d: Destination, source: string) => {
-    let key = '';
-    if (d.keyLive && d.protocol !== 'srt') {
-      const k = await promptDialog({ title: t('Stream key'), label: t('Stream key of this live') });
-      if (!k) return;
-      key = k;
-    }
-    api('POST', '/api/streams', { destination: d.id, source, key }).catch(showError);
-  };
   const stop = async (d: Destination) => {
     if (await confirmDialog({ title: t('Stop the live to {name}?', { name: d.name }), confirm: t('Stop'), danger: true })) api('DELETE', `/api/streams/${d.id}`).catch(showError);
   };
@@ -273,16 +263,10 @@ export function ControlRoom() {
                   </div>
                   <div className="rc-src">{s ? <>{rec?.name ?? s.source} <em>· {t('since {t}', { t: hm(since, timezone) })}</em></> : <em>{t('Off air')}</em>}</div>
                   <div className="rc-acts" onClick={(e) => e.stopPropagation()}>
-                    {s ? (
-                      mayStop(s) && (
-                        <button type="button" className="btn small rc-stop" onClick={() => void stop(d)}>
-                          <Square size={11} fill="currentColor" /> {t('Stop')}
-                        </button>
-                      )
-                    ) : (
-                      mayStart && (
-                        <Dropdown className="rc-pick" value="" placeholder={t('Choose a source')} options={recorders.map((r: Recorder) => ({ value: r.id, label: r.name, icon: <RecLogo rec={r} size="sm" /> }))} onChange={(v) => void start(d, v)} />
-                      )
+                    {s && mayStop(s) && (
+                      <button type="button" className="btn small rc-stop" onClick={() => void stop(d)}>
+                        <Square size={11} fill="currentColor" /> {t('Stop')}
+                      </button>
                     )}
                   </div>
                 </div>

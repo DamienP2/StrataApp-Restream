@@ -9,18 +9,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useShallow } from 'zustand/react/shallow';
-import { AlertTriangle, Check, Play, Plug, Radio, RadioTower, Square } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Check, Play, Plug, Radio, RadioTower, Square } from 'lucide-react';
 import { useDisplayPref } from '../displayPrefs';
 import { api, can, serverNow, useApp } from '../store';
 import { lang, locale, t, tc, tn } from '../i18n';
 import { Receiving, receiving } from '../ui/Receiving';
 import { navigate } from '../router';
 import { LoopPlayer } from '../player';
-import { fpsOf, timecode } from '../tc';
+import { fpsOf, parts, timecode } from '../tc';
 import { Empty } from '../ui/Empty';
 import { useAudioOut } from '../ui/AudioUi';
 import { matrix } from '../ui/Channels';
-import { clockOf, mbps, useDestinations, useStreams, volume, type Destination, type StreamInfo } from '../streams';
+import { clockOf, inMinutes, mbps, useDestinations, useNextBroadcasts, useStreams, volume, type Destination, type StreamInfo } from '../streams';
 import { encodingOf, ProtoTag, Spark } from '../ui/destination';
 import type { Recorder, StreamerShow } from '../types';
 import { explainGuard } from '../ui/guard';
@@ -269,8 +269,15 @@ function DestPanel({ rec, dests, streams, failed }: { rec: Recorder; dests: Dest
   const me = useApp((s) => s.auth?.user);
   const run = can.has(me, 'stream.run.own') || can.has(me, 'stream.run.all');
   const mayStop = (s?: StreamInfo) => !!s && (can.has(me, 'stream.run.all') || (can.has(me, 'stream.run.own') && s.byId === me?.id));
-  const { recorders, toast } = useApp(useShallow((s) => ({ recorders: s.recorders, toast: s.toast })));
+  const { recorders, toast, timezone } = useApp(useShallow((s) => ({ recorders: s.recorders, toast: s.toast, timezone: s.timezone })));
   const [starting, setStarting] = useState(false);
+  // The broadcasts programmed in the Control Room: the next one of each destination, before it starts.
+  const programmed = useNextBroadcasts();
+  const nextOf = (id: string) => programmed.find((o) => o.destination === id && o.start > serverNow());
+  const hm = (ms: number) => {
+    const p = parts(ms, timezone);
+    return `${String(p.h).padStart(2, '0')}:${String(p.m).padStart(2, '0')}`;
+  };
   // A countdown shown: drawn again every second.
   const counting = streams.some((s) => s.stopAt);
   const [, setTick] = useState(0);
@@ -289,6 +296,16 @@ function DestPanel({ rec, dests, streams, failed }: { rec: Recorder; dests: Dest
   };
   /** Starts (true: done; false: refused by the guard, which said why). */
   const start = async (d: Destination): Promise<boolean> => {
+    // A broadcast programmed there with another source: it will take its place at its time.
+    const nx = nextOf(d.id);
+    if (nx && nx.source !== rec.id) {
+      const ok = await confirmDialog({
+        title: t('A broadcast is programmed on “{name}”', { name: d.name }),
+        message: t('In {in}, at {at}, “{source}” will replace “{now}” on this destination.', { in: inMinutes(nx.start - serverNow()), at: hm(nx.start), source: nameOf(nx.source), now: rec.name }),
+        confirm: t('Go live'),
+      });
+      if (!ok) return true;
+    }
     try {
       await api('POST', '/api/streams', { destination: d.id, source: rec.id, ...overrides(d) });
     } catch (e) {
@@ -384,6 +401,19 @@ function DestPanel({ rec, dests, streams, failed }: { rec: Recorder; dests: Dest
                   <strong data-tip={`${d.host} · ${encodingOf(d)}`}>{d.name}</strong>
                   <span className="badge">{state}</span>
                 </div>
+                {(() => {
+                  const nx = nextOf(d.id);
+                  return nx ? (
+                    <div className="st-next" data-tip={nx.repeat ? t('every week') : undefined}>
+                      <CalendarClock size={12} />
+                      <span className="mono">
+                        {hm(nx.start)}–{hm(nx.end)}
+                      </span>
+                      <b>{nameOf(nx.source)}</b>
+                      <small>{t('in {in}', { in: inMinutes(nx.start - serverNow()) })}</small>
+                    </div>
+                  ) : null;
+                })()}
                 {left !== null && (
                   <div className="st-countdown" role="timer">
                     <span>

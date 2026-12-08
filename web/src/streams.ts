@@ -111,3 +111,35 @@ export function clockOf(ms: number): string {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${p(Math.floor(s / 3600))}:${p(Math.floor((s % 3600) / 60))}:${p(s % 60)}`;
 }
+
+/** A programmed broadcast to come (Control Room): its destination, its source, its times. */
+export interface NextBroadcast {
+  id: string;
+  destination: string;
+  source: string;
+  start: number;
+  end: number;
+  repeat?: boolean;
+}
+
+/** The programmed broadcasts of the next 24 hours, one by occurrence (asked again when they change). */
+export function useNextBroadcasts(): NextBroadcast[] {
+  const [list, setList] = useState<NextBroadcast[]>([]);
+  const load = () => {
+    const now = Date.now();
+    void api<{ next: NextBroadcast[] }>('GET', `/api/broadcasts?from=${now}&to=${now + 86_400_000}`).then((p) => setList(p.next ?? []), () => {});
+  };
+  useEffect(() => {
+    load();
+    const i = setInterval(load, 60_000);
+    return () => clearInterval(i);
+  }, []);
+  useChanged('broadcasts', load);
+  return list;
+}
+
+/** "12 min", "1 h 05". */
+export function inMinutes(ms: number): string {
+  const m = Math.max(1, Math.ceil(ms / 60_000));
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`;
+}
