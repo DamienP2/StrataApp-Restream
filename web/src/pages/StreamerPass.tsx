@@ -1,9 +1,9 @@
 /*
  * Streamer: one window, what is on air. The overlay is placed on it (dragged, sized by its
  * corner): faint while it is not on air, whole when it is (moved then, it goes on air where it is
- * let go). Under the window, two blocks: the image and the overlay, each with its picture (its
- * window of pictures), its state, its CUT and its AUTO (its length). Space: the image's AUTO;
- * Enter: its CUT; H: the overlay's AUTO.
+ * let go). Under the window, two blocks (tiles beside the sound, or a row): the image and the
+ * overlay, each with its picture (its window of pictures), its state, its CUT and its AUTO (its
+ * length). Space: the image's AUTO; Enter: its CUT; H: the overlay's AUTO.
  */
 import { useRef, useState, type ReactNode } from "react";
 import { t } from "../i18n";
@@ -80,17 +80,11 @@ export function OverlayEditor({ prog, editable, onPlace }: { prog: ProgramApi; e
   );
 }
 
-/** One block of the bar: its picture (its window), its state, CUT, AUTO (filling while it fades), its length. */
-function Block({ title, pic, checker, onAir, airLabel, offLabel, editable, can, dur, setDur, passing, fade, onCut, onAuto, onPictures, keys }: { title: string; pic: ReactNode; checker?: boolean; onAir: boolean; airLabel: string; offLabel: string; editable: boolean; can: boolean; dur: number; setDur: (d: number) => void; passing: number; fade: number; onCut: () => void; onAuto: () => void; onPictures: () => void; keys: [string, string] }) {
-  return (
-    <div className={`ps-blk ${onAir ? "air" : ""}`}>
-      <button type="button" className={`ps-thumb ${checker ? "checker" : ""}`} data-tip={t("Choose")} aria-label={t("Choose")} onClick={onPictures}>
-        {pic}
-      </button>
-      <span className="ps-who">
-        <b>{title}</b>
-        <span className="ps-state">{onAir ? airLabel : offLabel}</span>
-      </span>
+/** One block of the bar: its picture (its window), its state, CUT, AUTO (filling while it fades), its
+ * length; in a row, or as a tile (its picture on top, CUT and AUTO at the bottom). */
+function Block({ title, pic, checker, onAir, airLabel, offLabel, editable, can, dur, setDur, passing, fade, onCut, onAuto, onPictures, keys, tile }: { title: string; pic: ReactNode; checker?: boolean; onAir: boolean; airLabel: string; offLabel: string; editable: boolean; can: boolean; dur: number; setDur: (d: number) => void; passing: number; fade: number; onCut: () => void; onAuto: () => void; onPictures: () => void; keys: [string, string]; tile?: boolean }) {
+  const buttons = (
+    <>
       <button type="button" className="ps-tbtn" disabled={!editable || !can} data-tip={keys[0] || undefined} onClick={onCut}>
         CUT
       </button>
@@ -98,22 +92,47 @@ function Block({ title, pic, checker, onAir, airLabel, offLabel, editable, can, 
         {passing > 0 && fade > 0 && <i key={passing} className="ps-fill" style={{ animationDuration: `${fade}s` }} />}
         <span>AUTO</span>
       </button>
-      <span className="ps-dur">
-        {DURATIONS.map((d) => (
-          <button key={d} type="button" className={same(dur, d) ? "on" : ""} disabled={!editable} onClick={() => setDur(d)}>
-            {secs(d)}
-          </button>
-        ))}
+    </>
+  );
+  const durations = (
+    <span className="ps-dur">
+      {DURATIONS.map((d) => (
+        <button key={d} type="button" className={same(dur, d) ? "on" : ""} disabled={!editable} onClick={() => setDur(d)}>
+          {secs(d)}
+        </button>
+      ))}
+    </span>
+  );
+  return (
+    <div className={`ps-blk ${tile ? "tile" : ""} ${onAir ? "air" : ""}`}>
+      <button type="button" className={`ps-thumb ${checker ? "checker" : ""}`} data-tip={t("Choose")} aria-label={t("Choose")} onClick={onPictures}>
+        {pic}
+      </button>
+      <span className="ps-who">
+        <b>{title}</b>
+        <span className="ps-state">{onAir ? airLabel : offLabel}</span>
       </span>
+      {tile ? (
+        <>
+          {durations}
+          <span className="ps-tile-btns">{buttons}</span>
+        </>
+      ) : (
+        <>
+          {buttons}
+          {durations}
+        </>
+      )}
     </div>
   );
 }
 
-/** Under the window: the image's block and the overlay's. */
-export function PassBar({ rec, prog, editable, passing, onImage, onOverlay, onPictures }: { rec: Recorder; prog: ProgramApi; editable: boolean; passing: { image: number; overlay: number }; onImage: (cut: boolean) => void; onOverlay: (cut: boolean) => void; onPictures: (use: "image" | "overlay") => void }) {
+/** Under the window: the image's block and the overlay's (side by side as tiles, beside the sound; or
+ * in a row, the sound hidden). */
+export function PassBar({ rec, prog, editable, passing, onImage, onOverlay, onPictures, tiles }: { rec: Recorder; prog: ProgramApi; editable: boolean; passing: { image: number; overlay: number }; onImage: (cut: boolean) => void; onOverlay: (cut: boolean) => void; onPictures: (use: "image" | "overlay") => void; tiles?: boolean }) {
   const p = prog.state!.program;
   return (
-    <div className="ps-bar2">
+    <div className={tiles ? "ps-tiles" : "ps-bar2"}>
       <Block
         title={t("Image")}
         pic={p.image ? <img src={pictureUrl(p.image)} alt="" /> : <DefaultSlate name={rec.name} />}
@@ -130,6 +149,7 @@ export function PassBar({ rec, prog, editable, passing, onImage, onOverlay, onPi
         onAuto={() => onImage(false)}
         onPictures={() => onPictures("image")}
         keys={[t("Enter"), t("Space")]}
+        tile={tiles}
       />
       <Block
         title={t("Overlay")}
@@ -148,6 +168,7 @@ export function PassBar({ rec, prog, editable, passing, onImage, onOverlay, onPi
         onAuto={() => onOverlay(false)}
         onPictures={() => onPictures("overlay")}
         keys={["", "H"]}
+        tile={tiles}
       />
     </div>
   );

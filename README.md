@@ -9,8 +9,12 @@ Streamer de Strata LiveCut, sorti en appli à part.
 - **Sources** : celles du cockpit Strata (entrées SDI, flux ST 2110, sources NDI, flux réseau,
   directs YouTube…), qui arrivent d'elles-mêmes. Une source n'est reçue que pendant qu'on la
   regarde dans le Streamer ou qu'elle part en direct (une heure au plus de réserve sur le disque).
+  Une source que Strata Air enregistre est marquée REC, avec le nom de l'enregistrement (Air le
+  dit sur la machine, `GET /strata/recording`, relu chaque seconde) ; elle se diffuse en direct,
+  comme les autres.
 - **Programme** : l'image (fondu, coupe), une incrustation, des habillages, le mixage des pistes
-  son, l'écoute au casque.
+  son, l'écoute au casque. *Vidéo* et *Son*, dans la barre du haut, montrent ou masquent l'image
+  (avec le mélangeur) et le son (gardé pour chaque personne).
 - **Directs** : chaque direct vers une destination est une sortie réseau du Core, ouverte au départ
   et retirée à l'arrêt ; le Core l'encode et l'envoie, et réessaie seul quand le lien tombe. Les
   directs en cours repartent d'eux-mêmes après un redémarrage.

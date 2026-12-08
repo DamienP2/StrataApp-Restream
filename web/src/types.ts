@@ -53,6 +53,9 @@ export interface Recorder {
   variant?: string;
 }
 
+/** What the Streamer shows (Vidéo, Son in the top bar): both, the picture alone, the sound alone. */
+export type StreamerShow = 'both' | 'video' | 'sound';
+
 export type RecorderState = 'off' | 'starting' | 'recording' | 'nosignal' | 'error' | 'waiting';
 
 export interface MediaInfo {

@@ -22,7 +22,7 @@ import { useAudioOut } from '../ui/AudioUi';
 import { matrix } from '../ui/Channels';
 import { clockOf, mbps, useDestinations, useStreams, volume, type Destination, type StreamInfo } from '../streams';
 import { encodingOf, ProtoTag, Spark } from '../ui/destination';
-import type { Recorder } from '../types';
+import type { Recorder, StreamerShow } from '../types';
 import { explainGuard } from '../ui/guard';
 import { confirmDialog } from '../ui/dialogs';
 import { SourceGroups } from '../ui/SourceGroups';
@@ -80,6 +80,9 @@ function Center({ rec }: { rec: Recorder }) {
     return () => clearInterval(i);
   }, [rec.id, rec.protocol]);
   const prog = useProgram(rec.id);
+  // What is shown (Vidéo, Son in the top bar): the picture and the programme's mixer, the sound.
+  const [show] = useDisplayPref<StreamerShow>('streamer.show', 'both');
+  const pictureShown = show !== 'sound';
   const video = useRef<HTMLVideoElement>(null);
   const audio = useAudioOut(video, 'streamer');
   // The moment of the frame shown (server ms): read by the timecode alone (not a render of all per frame).
@@ -108,14 +111,14 @@ function Center({ rec }: { rec: Recorder }) {
     if (!p || !run) return;
     prog.pass({ image: p.imageOn, overlay: { on: p.overlayOn, ...at } }, 0);
   };
-  const keysRef = useRef({ passImage, passOverlay });
-  keysRef.current = { passImage, passOverlay };
+  const keysRef = useRef({ passImage, passOverlay, pictureShown });
+  keysRef.current = { passImage, passOverlay, pictureShown };
   // Space: the image's AUTO; Enter: its CUT; H: the overlay's AUTO (not while writing, nor in a
-  // window, nor while piloting a page).
+  // window, nor while piloting a page, nor with the picture hidden).
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const which = e.code === 'Space' ? 'auto' : e.key === 'Enter' ? 'cut' : e.key === 'h' || e.key === 'H' ? 'overlay' : null;
-      if (!which || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!which || e.repeat || e.ctrlKey || e.metaKey || e.altKey || !keysRef.current.pictureShown) return;
       const el = e.target as HTMLElement | null;
       if (el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A'].includes(el.tagName))) return;
       if (document.querySelector('.modal-back')) return;
@@ -201,10 +204,13 @@ function Center({ rec }: { rec: Recorder }) {
   useEffect(() => audio.out?.setChannels(solo !== null ? 'lr' : (pg?.channels ?? 'lr')), [audio.out, solo, pg?.channels]);
   const m = st?.media;
   const fps = fpsOf(m?.fpsNum, m?.fpsDen);
+  const passBar = (tiles: boolean) => !page.below && prog.state && <PassBar rec={rec} prog={prog} editable={run} passing={passing} onImage={passImage} onOverlay={passOverlay} onPictures={setSettings} tiles={tiles} />;
+  const mixer = <Mixer rec={rec} prog={prog} shown={() => shown.current} monitor={{ volume: audio.volume, setVolume: audio.setVolume, muted: audio.muted, setMuted: audio.setMuted, solo, setSolo }} />;
   return (
-    <div className="sc-center pg-center">
-      {page.bar && <div className="ps-bar">{page.bar}</div>}
-      <div className="ps-one">
+    <div className={`sc-center pg-center st-${show}`}>
+      {pictureShown && page.bar && <div className="ps-bar">{page.bar}</div>}
+      {/* Hidden, the picture still plays: its sound is the headphones', its frames time the meters. */}
+      <div className="ps-one" aria-hidden={!pictureShown || undefined}>
         <div className="ps-win air">
           <video ref={video} className="sc-video" playsInline style={received ? undefined : { visibility: 'hidden' }} />
           {receiving(st) ? <Receiving off={st?.disconnected} /> : !received && <span className="sc-onpic mid">{t('Source stopped')}</span>}
@@ -219,8 +225,14 @@ function Center({ rec }: { rec: Recorder }) {
           </div>
         )}
       </div>
-      {!page.below && prog.state && <PassBar rec={rec} prog={prog} editable={run} passing={passing} onImage={passImage} onOverlay={passOverlay} onPictures={setSettings} />}
-      <Mixer rec={rec} prog={prog} shown={() => shown.current} monitor={{ volume: audio.volume, setVolume: audio.setVolume, muted: audio.muted, setMuted: audio.setMuted, solo, setSolo }} />
+      {show === 'both' && (
+        <div className="st-under">
+          {passBar(true)}
+          {mixer}
+        </div>
+      )}
+      {show === 'video' && passBar(false)}
+      {show === 'sound' && mixer}
       {settings && createPortal(<PicturesModal rec={rec} prog={prog} use={settings} onPlace={place} onClose={() => setSettings(null)} />, document.body)}
     </div>
   );

@@ -1270,10 +1270,60 @@ button.load-gauge:hover { background: var(--panel-2); border-color: var(--line);
 /* Streamer: the sources, the programme (picture, on air, sound), the destinations as cards */
 .sc-edit.st-page { grid-template-rows: minmax(0, 1fr); grid-template-areas: 'nav center side'; }
 .st-page > .panel.right { width: 330px; padding: 0; }
-.sc-edit.st-page { grid-template-columns: 240px minmax(0, 1fr) 330px; }
 /* The sound at a steady height (its faders whole at any size); the picture in what is left. */
-.pg-center { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px 16px; overflow: hidden; container-type: size; }
-.pg-center > .pg-mixer { flex: 1; }
+/* The picture as wide as it can (the sound and the mixer under it keep 250 px at least); the
+   picture alone: a row under it; the sound alone: the whole height. */
+.pg-center { position: relative; display: flex; flex-direction: column; gap: 12px; padding: 14px 16px 16px; overflow: hidden; container-type: size; --pw: min(100%, calc((100cqh - 300px) * 16 / 9)); }
+.pg-center.st-video { --pw: min(100%, calc((100cqh - 100px) * 16 / 9)); justify-content: center; }
+/* The sound alone: the console at its own width, in the middle. */
+.pg-center.st-sound > .st-cmix { align-self: center; max-width: 100%; }
+.pg-center.st-sound .st-cgroup.end { margin-left: 18px; }
+.pg-center > .st-cmix { flex: 1; }
+.pg-center > .ps-bar2, .pg-center > .st-under { width: var(--pw); margin: 0 auto; }
+/* Hidden, the picture still plays (its sound, its frames that time the meters). */
+.pg-center.st-sound > .ps-one { position: absolute; left: 0; top: 0; width: 160px; opacity: 0; pointer-events: none; }
+.st-under { flex: 1; min-height: 0; display: flex; gap: 12px; }
+.ps-tiles { flex: none; display: flex; gap: 8px; min-height: 0; }
+.ps-blk.tile { width: 196px; flex-direction: column; align-items: stretch; gap: 8px; padding: 8px; min-height: 0; }
+.ps-blk.tile .ps-thumb { width: 100%; }
+.ps-blk.tile .ps-who { flex: none; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px; }
+.ps-blk.tile .ps-dur { display: flex; margin-top: auto; }
+.ps-blk.tile .ps-dur button { flex: 1; }
+.ps-tile-btns { display: flex; gap: 6px; }
+.ps-tile-btns .ps-tbtn { flex: 1; height: 40px; }
+/* The sound in compact strips: the tracks, then the output and the headphones. */
+.st-cmix { flex: 1; min-width: 0; min-height: 0; display: flex; gap: 8px; padding: 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); }
+.st-cgroup { display: flex; gap: 6px; min-height: 0; }
+.st-cgroup.tracks { min-width: 0; overflow-x: auto; }
+.st-cgroup.end { margin-left: auto; }
+.st-cs { flex: none; width: 72px; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 7px 0; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--line); min-height: 0; overflow: hidden; }
+.st-cs.out { background: var(--panel-3); }
+.st-cs.split { width: 100px; }
+.st-cs.off .pg-strip-body, .st-cs.off .pg-db { opacity: 0.4; }
+.st-cs-name { display: inline-flex; align-items: baseline; gap: 4px; max-width: calc(100% - 6px); font: 700 13px Inter, sans-serif; color: var(--text); white-space: nowrap; }
+.st-cs-name svg { align-self: center; flex: none; }
+.st-cs-name small { font: 500 9.5px Inter, sans-serif; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; }
+.st-cs .pg-strip-body { padding: 4px 0; }
+/* The output and the headphones: their faders level with the tracks' (under their channels). */
+.st-cs-gap { flex: none; height: 18px; }
+.st-cs-db { display: flex; align-items: center; gap: 3px; height: 16px; }
+.st-auto { width: 16px; height: 16px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--text-3); cursor: pointer; }
+.st-auto:hover:not(:disabled) { color: var(--text); background: var(--panel-3); }
+.st-auto:disabled { opacity: 0.4; cursor: default; }
+.st-cs-foot { height: 22px; display: flex; align-items: center; gap: 4px; }
+.st-cs-foot .pg-on { width: 52px; }
+.st-cs .pg-verdict { padding: 2px 8px; }
+/* Vidéo, Son: in the top bar, beside the page's name. */
+.st-tg { margin-right: 4px; }
+.st-tg button { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; color: var(--text-3); font-size: 12px; font-weight: 500; }
+.st-tg button.on { color: var(--text); }
+/* Neutral borders in the Streamer: no coloured frame. */
+.st-page :is(.st-card.live, .st-card.wait) { border-color: var(--line); }
+.st-page :is(.st-card.live, .st-card.wait)::before { background: var(--line-2); }
+.st-page :is(.st-card.live, .st-card.wait) .badge { border-color: transparent; }
+.st-page .st-countdown { border-color: var(--line); }
+.st-page :is(.ps-tbtn.auto, .ps-blk.air .ps-state, .stop-btn, .btn.primary, .pg-tool.on) { border-color: transparent !important; }
+.st-page :is(.pg-on.mute, .ch-pick.mod) { border-color: var(--line-2); }
 /* Streamer: the window made ready (left), the passage, the window on air (right) */
 .ps-tbtn { position: relative; overflow: hidden; flex: none; height: 36px; min-width: 50px; padding: 0 9px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--panel-3); color: var(--text); font: 800 13px Inter, sans-serif; letter-spacing: 0.06em; cursor: pointer; }
 .ps-tbtn.auto { background: var(--live-btn); border-color: var(--live); color: #fff; }
@@ -1286,7 +1336,7 @@ button.load-gauge:hover { background: var(--panel-2); border-color: var(--line);
 .ps-dur button.on { background: var(--line-2); color: var(--text); }
 .ps-win { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 8px; overflow: hidden; container-type: inline-size; }
 .ps-bar { flex: none; }
-.ps-one { flex: none; display: flex; flex-direction: column; gap: 6px; width: min(100%, calc((100cqh - 500px) * 16 / 9)); margin: 0 auto; }
+.ps-one { flex: none; display: flex; flex-direction: column; gap: 6px; width: var(--pw, 100%); margin: 0 auto; }
 .ps-ovl-box { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
 .ps-ovl-box .pg-ovl.edit { pointer-events: auto; }
 .ps-ovl-box .pg-ovl.off { outline: 1.5px dashed rgba(255, 255, 255, 0.75); outline-offset: 3px; }
@@ -1883,24 +1933,23 @@ th .gr-ico, .gr-opt .gr-ico { width: 22px; height: 22px; border-radius: 6px; }
 /* L'heure du serveur dans la barre du haut (comme Strata Probe). */
 .lc-rail .lc-out { position: absolute; right: 4px; top: 4px; color: var(--accent-2); }
 
-/* Streamer : les sources comme la Control Room de LiveCut (la choisie en grand, puis toutes) */
-.sc-edit.st-page { grid-template-columns: 300px minmax(0, 1fr) 330px; }
+/* Streamer : les sources en colonne de vignettes (à l'antenne, enregistrées par Air), l'image en grand */
+.sc-edit.st-page { grid-template-columns: 148px minmax(0, 1fr) 330px; }
 .rs-nav { padding: 0; gap: 0; }
-.rs-sel { border-right: 0; border-bottom: 1px solid var(--line); }
 .rs-src-list { display: flex; flex-direction: column; overflow: auto; min-height: 0; }
-.rs-src { padding: 7px 12px; border-bottom: 1px solid var(--line); }
-.rs-src .st-src-pic { background: repeating-linear-gradient(135deg, #10121a 0 5px, #0c0e15 5px 10px); }
-.cr-sel { box-sizing: border-box; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; background: var(--panel); border-right: 1px solid var(--line); min-width: 0; }
-.cr-sel-pic { position: relative; aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden; background: #05060a; flex: none; }
-.cr-sel-pic img, .cr-sel-pic .sc-pic { width: 100%; height: 100%; object-fit: cover; display: block; }
-.cr-sel-rec { position: absolute; left: 8px; top: 8px; display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: 4px; background: var(--live-btn); color: #fff; font: 600 10.5px var(--mono); }
-.cr-sel-rec .sc-rec { width: 6px; height: 6px; background: #fff; }
-.cr-sel-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--text-3); font-size: 12px; font-weight: 600; }
-.cr-sel-tc { position: absolute; right: 8px; bottom: 8px; padding: 2px 6px; border-radius: 4px; background: #000a; color: #fff; font-size: 12px; }
-.cr-sel-name { display: flex; align-items: center; gap: 8px; min-width: 0; margin-top: 2px; }
-.cr-sel-name b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cr-sel-name .mono { margin-left: auto; flex: none; font-size: 11.5px; color: var(--text-2); }
-.cr-sel-epg { font-size: 12px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rs-tsrc { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 12px; border-bottom: 1px solid var(--line); cursor: pointer; box-shadow: inset 2px 0 transparent; }
+.rs-tsrc:hover { background: var(--panel-2); }
+.rs-tsrc.sel { background: var(--panel-3); box-shadow: inset 2px 0 0 var(--accent); }
+.rs-tsrc:focus-visible { outline: 1px solid var(--line-2); outline-offset: -1px; }
+.rs-tsrc-pic { position: relative; aspect-ratio: 16 / 9; border-radius: 4px; overflow: hidden; background: repeating-linear-gradient(135deg, #10121a 0 5px, #0c0e15 5px 10px); }
+.rs-tsrc-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rs-tsrc-pic .st-flag { position: absolute; right: 4px; top: 4px; padding: 1px 5px; font-size: 9.5px; }
+.rs-tsrc-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.rs-tsrc b { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rs-tsrc small { margin-top: -4px; font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Enregistrée par Strata Air : discret, sans cadre. */
+.rs-rec { position: absolute; left: 4px; top: 4px; display: inline-flex; align-items: center; gap: 4px; padding: 1px 5px; border-radius: 4px; background: rgba(5, 6, 10, 0.78); color: #fff; font: 600 9.5px/1.35 var(--mono); letter-spacing: 0.02em; }
+.rs-rec i { width: 6px; height: 6px; border-radius: 50%; background: var(--live); }
 
 /* « Réception en cours » : une source qui part, ou dont le Core vient de reprendre la lecture. */
 .rx-wait { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: rgba(5, 6, 10, 0.86); color: #d5d9ea; font-size: 12px; font-weight: 600; text-align: center; }

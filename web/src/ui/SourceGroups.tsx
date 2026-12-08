@@ -1,7 +1,8 @@
 /*
- * The sources on the left of the Streamer: one line each (picture, logo, name, on air), by name.
+ * The sources on the left of the Streamer: a column of pictures (on air, recorded by Strata Air),
+ * each with its logo and name, by name.
  */
-import { Flag, SourceRow } from '@strata/ui';
+import { Flag } from '@strata/ui';
 import { useEffect, useState } from 'react';
 import { t } from '../i18n';
 import { navigate } from '../router';
@@ -29,27 +30,32 @@ function usePicture(rec: Recorder | undefined, live: boolean, ms: number) {
   return { src: `/api/recorders/${rec.id}/${core ? 'live' : 'thumb'}.jpg?v=${n}`, onError: () => setOk(false) };
 }
 
-/** A source in the list: its picture now, its logo and name, on air or its state. */
+/** A source in the list: its picture now (on air, recorded by Strata Air), its logo and name, the
+ * name of Air's recording. */
 function Line({ rec, on, air, onPick }: { rec: Recorder; on: boolean; air: number; onPick: () => void }) {
   const st = useApp((s) => s.status[rec.id]);
+  const airRec = useApp((s) => s.air[rec.id]);
   const live = st?.state === 'recording';
   const pic = usePicture(rec, live, 10_000);
   return (
-    <SourceRow
-      className="rs-src"
-      selected={on}
-      title={rec.name}
-      onClick={onPick}
-      pic={
-        <>
-          {pic.src ? <img src={pic.src} alt="" loading="lazy" onError={pic.onError} /> : null}
-          {receiving(st) && <Receiving compact off={st?.disconnected} />}
-        </>
-      }
-      logo={<RecLogo rec={rec} size="sm" />}
-      name={rec.name}
-      end={air > 0 ? <Flag>LIVE {air}</Flag> : undefined}
-    />
+    <div className={`rs-tsrc ${on ? 'sel' : ''}`} role="button" tabIndex={0} title={rec.name} aria-current={on || undefined} onClick={onPick} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onPick())}>
+      <div className="rs-tsrc-pic">
+        {pic.src ? <img src={pic.src} alt="" loading="lazy" onError={pic.onError} /> : null}
+        {receiving(st) && <Receiving compact off={st?.disconnected} />}
+        {airRec && (
+          <span className="rs-rec" title={airRec.join(' · ')}>
+            <i />
+            REC
+          </span>
+        )}
+        {air > 0 && <Flag tone="live">{air > 1 ? `LIVE ${air}` : 'LIVE'}</Flag>}
+      </div>
+      <span className="rs-tsrc-name">
+        <RecLogo rec={rec} size="sm" />
+        <b>{rec.name}</b>
+      </span>
+      {airRec && <small title={airRec.join(' · ')}>{airRec.join(' · ')}</small>}
+    </div>
   );
 }
 

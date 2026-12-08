@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect } from 'react';
-import { ArrowUpRight, Ban, CircleHelp, Moon, Radio, Settings, Sun } from 'lucide-react';
+import { ArrowUpRight, AudioLines, Ban, CircleHelp, Moon, Radio, Settings, Sun, Video } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
-import { loadDisplayPrefs, useDisplayPrefs } from './displayPrefs';
+import { loadDisplayPrefs, useDisplayPref, useDisplayPrefs } from './displayPrefs';
 import { t, useLang } from './i18n';
 import { navigate, useRoute, type Route } from './router';
 import { api, can, cockpitUrl, coreSettingsUrl, useApp, useChanged, type AuthState } from './store';
@@ -16,6 +16,7 @@ import { setLiveDelay } from './player';
 import { Toasts } from './ui/Toasts';
 import { FollowTip } from './ui/FollowTip';
 import { UserMenu } from './ui/UserMenu';
+import type { StreamerShow } from './types';
 
 const Streamer = lazy(() => import('./pages/Streamer').then((m) => ({ default: m.Streamer })));
 const Help = lazy(() => import('./pages/Help').then((m) => ({ default: m.Help })));
@@ -81,6 +82,29 @@ function HelpButton({ on }: { on: boolean }) {
     <button type="button" className={`learn-help ${on ? 'on' : ''}`} title={t('Help')} aria-current={on ? 'page' : undefined} onClick={() => void navigate('/help')}>
       <CircleHelp size={17} />
     </button>
+  );
+}
+
+/** What the Streamer shows: its picture (with the programme's mixer), its sound, or both; never
+ * neither (the one left on stays on). */
+function ShowToggles() {
+  const [show, setShow] = useDisplayPref<StreamerShow>('streamer.show', 'both');
+  const video = show !== 'sound';
+  const sound = show !== 'video';
+  const flip = (v: boolean, s: boolean) => {
+    if (v || s) setShow(v && s ? 'both' : v ? 'video' : 'sound');
+  };
+  return (
+    <div className="segmented st-tg" role="group">
+      <button type="button" className={video ? 'on' : ''} aria-pressed={video} onClick={() => flip(!video, sound)}>
+        <Video size={13} />
+        {t('Video')}
+      </button>
+      <button type="button" className={sound ? 'on' : ''} aria-pressed={sound} onClick={() => flip(video, !sound)}>
+        <AudioLines size={13} />
+        {t('Sound')}
+      </button>
+    </div>
   );
 }
 
@@ -150,6 +174,7 @@ function Shell({ route }: { route: Route }) {
         <Brand />
         <div className="lc-title">{title}</div>
         <div className="spacer" />
+        {streamer && route.page === 'streamer' && !nothing && <ShowToggles />}
         {connected ? <ServerClock /> : <StatusPill />}
         <ThemeButton />
         {!nothing && <HelpButton on={route.page === 'help'} />}

@@ -132,6 +132,8 @@ interface AppStore {
   /** Every source the server sent. */
   allRecorders: Recorder[];
   status: Record<string, RecorderStatus>;
+  /** The sources Strata Air records now: the names of its recordings. */
+  air: Record<string, string[]>;
   jobs: Job[];
   init: () => Promise<void>;
   logout: () => Promise<void>;
@@ -145,6 +147,11 @@ let wanted = false;
 let toastId = 0;
 /** A hello was already received in this session: the next one follows a reconnection. */
 let greeted = false;
+
+/** Strata Air's recordings, by source. */
+function airOf(v: unknown): Record<string, string[]> {
+  return Object.fromEntries(((v as { id: string; names: string[] }[]) ?? []).map((x) => [x.id, x.names]));
+}
 
 function applyUser(u: PublicUser | null) {
   if (!u) return;
@@ -180,6 +187,7 @@ export const useApp = create<AppStore>((set, get) => ({
   recorders: [],
   allRecorders: [],
   status: {},
+  air: {},
   jobs: [],
 
   init: async () => {
@@ -232,6 +240,7 @@ export const useApp = create<AppStore>((set, get) => ({
             allRecorders: (e.recorders as Recorder[]) ?? [],
             status: Object.fromEntries(((e.status as RecorderStatus[]) ?? []).map((s) => [s.id, s])),
             jobs: (e.jobs as Job[]) ?? [],
+            air: airOf(e.air),
           });
           const a = get().auth;
           if (a && e.user) set({ auth: { ...a, user: e.user as PublicUser, serverName: (e.serverName as string) ?? a.serverName } });
@@ -250,6 +259,9 @@ export const useApp = create<AppStore>((set, get) => ({
           break;
         case 'jobs':
           set({ jobs: e.jobs as Job[] });
+          break;
+        case 'air':
+          set({ air: airOf(e.recording) });
           break;
         case 'reconnect':
           // Rights changed in the Core: back at once, with the new ones (the server closes).

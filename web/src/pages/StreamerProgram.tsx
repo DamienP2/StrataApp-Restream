@@ -218,13 +218,14 @@ function Fader({ value, min, max, step, disabled, label, onChange, onReset }: { 
   );
 }
 
-/** The sound: each track's level, meter and switch (left); what goes out, and the headphones (right). */
+/** The sound, in compact strips: each track's level, meter and switch (left); what goes out, and the
+ * headphones (right). */
 export function Mixer({ rec, prog, monitor, shown }: { rec: Recorder; prog: ProgramApi; monitor: Monitor; shown: () => number | null }) {
   const run = useApp((s) => can.has(s.auth?.user, "stream.mixer"));
   const n = prog.state?.tracks.length ?? 0;
   const { lv: levels, recent } = useLevels(rec.id, n, shown);
   const toast = useApp((s) => s.toast);
-  if (!prog.state) return <section className="pg-mixer" />;
+  if (!prog.state) return <section className="st-cmix" />;
   const { program: p, tracks } = prog.state;
   const all = () => Array.from({ length: Math.max(tracks.length, p.tracks.length) }, (_, i) => trackOf(p, i));
   const setTrack = (k: number, x: Partial<Track>) => {
@@ -271,47 +272,45 @@ export function Mixer({ rec, prog, monitor, shown }: { rec: Recorder; prog: Prog
   });
   outPeak = outPeak <= -90 ? -90 : outPeak + p.master;
   return (
-    <section className="pg-mixer" aria-label={t("Sound")}>
-      <div className="pg-strips">
-        <div className="pg-strip-group tracks">
-          {n === 0 && <span className="muted pg-nosound">{t("No sound")}</span>}
-          {tracks.map((lang, k) => {
-            const tr = trackOf(p, k);
-            // As it goes into the mix: the source's level on this track's channels, at its level(s).
-            // Each of its channels (none measured yet: two; more than two, as they are).
-            const route = tr.route ?? "stereo";
-            const apart = !!tr.split && bothHeard(route);
-            const raw = levels[k]?.length ? levels[k] : [-90, -90];
-            const lv = raw.length > 2 && route === "stereo" && !apart ? raw.map((db) => (db <= -90 ? -90 : db + tr.gain)) : heard(raw, tr, tr.gain);
-            const peak = Math.max(...heard(recent(k, 30), tr, tr.gain));
-            const solo = monitor.solo === k;
-            const label = trackLabel(lang, prog.state?.kinds?.[k]);
-            return (
-              <div key={k} className={`pg-strip ${tr.on ? "" : "off"} ${apart ? "split" : ""}`} style={lv.length > 2 ? { width: 76 + (lv.length - 2) * 6 } : undefined}>
-                <span className="pg-strip-name" title={[label.full, raw.length > 2 ? tn(raw.length, "{n} channel", "{n} channels") : ""].filter(Boolean).join(" · ")}>
-                  {k + 1}
-                  <small>{label.short}</small>
+    <section className="st-cmix" aria-label={t("Sound")}>
+      <div className="st-cgroup tracks">
+        {n === 0 && <span className="muted pg-nosound">{t("No sound")}</span>}
+        {tracks.map((lang, k) => {
+          const tr = trackOf(p, k);
+          // As it goes into the mix: the source's level on this track's channels, at its level(s).
+          // Each of its channels (none measured yet: two; more than two, as they are).
+          const route = tr.route ?? "stereo";
+          const apart = !!tr.split && bothHeard(route);
+          const raw = levels[k]?.length ? levels[k] : [-90, -90];
+          const lv = raw.length > 2 && route === "stereo" && !apart ? raw.map((db) => (db <= -90 ? -90 : db + tr.gain)) : heard(raw, tr, tr.gain);
+          const solo = monitor.solo === k;
+          const label = trackLabel(lang, prog.state?.kinds?.[k]);
+          return (
+            <div key={k} className={`st-cs ${tr.on ? "" : "off"} ${apart ? "split" : ""}`} style={lv.length > 2 ? { width: 72 + (lv.length - 2) * 6 } : undefined}>
+              <span className="st-cs-name" title={[label.full, raw.length > 2 ? tn(raw.length, "{n} channel", "{n} channels") : ""].filter(Boolean).join(" · ")}>
+                {k + 1}
+                <small>{label.short}</small>
+              </span>
+              <ChannelPick value={{ route, split: apart }} disabled={!run} onChange={(c) => setTrack(k, c)} />
+              {apart ? (
+                <span className="pg-strip-body">
+                  <Scale marks={GAIN_MARKS} share={gainShare} fader />
+                  {(["gainL", "gainR"] as const).map((g, c) => (
+                    <span key={g} className="pg-split-col">
+                      <Fader value={tr[g] ?? 0} min={-40} max={12} step={1} disabled={!run || !tr.on} label={`${t("Track {n}", { n: k + 1 })} · ${c ? t("R") : t("L")}`} onChange={(v) => setTrack(k, { [g]: v })} onReset={() => setTrack(k, { [g]: 0 })} />
+                      <i>{c ? t("R") : t("L")}</i>
+                    </span>
+                  ))}
+                  <Vu levels={lv} />
                 </span>
-                <ChannelPick value={{ route, split: apart }} disabled={!run} onChange={(c) => setTrack(k, c)} />
-                {tr.on ? <Verdict peak={peak} /> : <span className="pg-verdict off">{tc("track", "Off")}</span>}
-                {apart ? (
-                  <span className="pg-strip-body">
-                    <Scale marks={GAIN_MARKS} share={gainShare} fader />
-                    {(["gainL", "gainR"] as const).map((g, c) => (
-                      <span key={g} className="pg-split-col">
-                        <Fader value={tr[g] ?? 0} min={-40} max={12} step={1} disabled={!run || !tr.on} label={`${t("Track {n}", { n: k + 1 })} · ${c ? t("R") : t("L")}`} onChange={(v) => setTrack(k, { [g]: v })} onReset={() => setTrack(k, { [g]: 0 })} />
-                        <i>{c ? t("R") : t("L")}</i>
-                      </span>
-                    ))}
-                    <Vu levels={lv} />
-                  </span>
-                ) : (
-                  <span className="pg-strip-body">
-                    <Fader value={tr.gain} min={-40} max={12} step={1} disabled={!run || !tr.on} label={t("Track {n}", { n: k + 1 })} onChange={(gain) => setTrack(k, { gain })} onReset={() => setTrack(k, { gain: 0 })} />
-                    <Scale marks={GAIN_MARKS} share={gainShare} fader />
-                    <Vu levels={lv} />
-                  </span>
-                )}
+              ) : (
+                <span className="pg-strip-body">
+                  <Fader value={tr.gain} min={-40} max={12} step={1} disabled={!run || !tr.on} label={t("Track {n}", { n: k + 1 })} onChange={(gain) => setTrack(k, { gain })} onReset={() => setTrack(k, { gain: 0 })} />
+                  <Scale marks={GAIN_MARKS} share={gainShare} fader />
+                  <Vu levels={lv} />
+                </span>
+              )}
+              <span className="st-cs-db">
                 {apart ? (
                   <b className="pg-db two">
                     {(["gainL", "gainR"] as const).map((g, c) => (
@@ -327,60 +326,62 @@ export function Mixer({ rec, prog, monitor, shown }: { rec: Recorder; prog: Prog
                     {tr.gain}
                   </b>
                 )}
-                <span className="pg-strip-tools">
-                  <button type="button" className={`pg-tool ${solo ? "on" : ""}`} aria-pressed={solo} data-tip={solo ? t("Back to the output in the headphones") : t("Hear alone in the headphones")} onClick={() => monitor.setSolo(solo ? null : k)}>
-                    <Headphones size={12} />
-                  </button>
-                  <button type="button" className="pg-tool" disabled={!run || !tr.on} data-tip={t("Set the level by itself")} onClick={() => auto(k)}>
-                    <Wand2 size={12} />
-                  </button>
-                </span>
-                <span className="pg-on-space">
-                  <Switch checked={tr.on} disabled={!run} title={tr.on ? t("In the mix") : t("Out of the mix")} onChange={(on) => setTrack(k, { on })} />
-                </span>
-              </div>
-            );
-          })}
-        </div>
-        <div className="pg-strip-group end">
-          {n > 0 && (
-            <div className="pg-strip master">
-              <span className="pg-strip-name">
-                {t("Output")}
-                <small>{tc("channels", CHANNEL_LABEL[p.channels])}</small>
+                <button type="button" className="st-auto" disabled={!run || !tr.on} data-tip={t("Set the level by itself")} aria-label={t("Set the level by itself")} onClick={() => auto(k)}>
+                  <Wand2 size={11} />
+                </button>
               </span>
-              {p.imageOn ? <span className="pg-verdict off">{t("Image")}</span> : <Verdict peak={outPeak} />}
-              <span className="pg-strip-body">
-                <Fader value={p.master} min={-40} max={12} step={1} disabled={!run} label={t("Output")} onChange={(master) => prog.set({ master })} onReset={() => prog.set({ master: 0 })} />
-                <Scale marks={GAIN_MARKS} share={gainShare} fader />
-                <Vu levels={out} />
+              <span className="st-cs-foot">
+                <button type="button" className={`pg-tool ${solo ? "on" : ""}`} aria-pressed={solo} data-tip={solo ? t("Back to the output in the headphones") : t("Hear alone in the headphones")} onClick={() => monitor.setSolo(solo ? null : k)}>
+                  <Headphones size={12} />
+                </button>
+                <Switch checked={tr.on} disabled={!run} title={tr.on ? t("In the mix") : t("Out of the mix")} onChange={(on) => setTrack(k, { on })} />
               </span>
+            </div>
+          );
+        })}
+      </div>
+      <div className="st-cgroup end">
+        {n > 0 && (
+          <div className="st-cs out">
+            <span className="st-cs-name">
+              {t("Output")}
+              <small>{tc("channels", CHANNEL_LABEL[p.channels])}</small>
+            </span>
+            <span className="st-cs-gap" />
+            <span className="pg-strip-body">
+              <Fader value={p.master} min={-40} max={12} step={1} disabled={!run} label={t("Output")} onChange={(master) => prog.set({ master })} onReset={() => prog.set({ master: 0 })} />
+              <Scale marks={GAIN_MARKS} share={gainShare} fader />
+              <Vu levels={out} />
+            </span>
+            <span className="st-cs-db">
               <b className="pg-db">
                 {p.master > 0 ? "+" : ""}
                 {p.master}
               </b>
-              <span className="pg-on-space" />
-            </div>
-          )}
-          <div className="pg-strip phones">
-            <span className="pg-strip-name">
-              <span className="pg-phones-title">
-                <Headphones size={13} />
-                {t("Headphones")}
-              </span>
-              <small>{monitor.solo !== null ? t("Track {n}", { n: monitor.solo + 1 }) : t("Output")}</small>
             </span>
-            <span className="pg-strip-body">
-              <Fader value={monitor.muted ? 0 : monitor.volume} min={0} max={1} step={0.01} label={t("Headphones")} onChange={(v) => {
-                monitor.setVolume(v);
-                if (monitor.muted) monitor.setMuted(false);
-              }} />
-            </span>
+            <span className="st-cs-foot">{p.imageOn ? <span className="pg-verdict off">{t("Image")}</span> : <Verdict peak={outPeak} />}</span>
+          </div>
+        )}
+        <div className="st-cs out phones">
+          <span className="st-cs-name">
+            <Headphones size={13} />
+            <small>{monitor.solo !== null ? t("Track {n}", { n: monitor.solo + 1 }) : t("Headphones")}</small>
+          </span>
+          <span className="st-cs-gap" />
+          <span className="pg-strip-body">
+            <Fader value={monitor.muted ? 0 : monitor.volume} min={0} max={1} step={0.01} label={t("Headphones")} onChange={(v) => {
+              monitor.setVolume(v);
+              if (monitor.muted) monitor.setMuted(false);
+            }} />
+          </span>
+          <span className="st-cs-db">
             <b className="pg-db">{Math.round((monitor.muted ? 0 : monitor.volume) * 100)} %</b>
-            <button type="button" className={`pg-on ${monitor.muted ? "mute" : ""}`} aria-pressed={monitor.muted} onClick={() => monitor.setMuted(!monitor.muted)}>
+          </span>
+          <span className="st-cs-foot">
+            <button type="button" className={`pg-on ${monitor.muted ? "mute" : ""}`} aria-pressed={monitor.muted} aria-label={monitor.muted ? t("Sound on") : t("Mute")} onClick={() => monitor.setMuted(!monitor.muted)}>
               {monitor.muted ? <VolumeX size={12} /> : <Volume2 size={12} />}
             </button>
-          </div>
+          </span>
         </div>
       </div>
     </section>

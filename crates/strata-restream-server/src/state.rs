@@ -32,13 +32,15 @@ impl AppState {
         self.events.send(Audience::All, json!({"type": "changed", "what": what}));
     }
 
-    /// The app's lists, added to the WebSocket `hello`: `recorders`, `status`, `jobs`.
+    /// The app's lists, added to the WebSocket `hello`: `recorders`, `status`, `jobs`, `air`.
     pub fn app_hello(&self, me: &crate::auth::User) -> serde_json::Map<String, Value> {
         let mut m = serde_json::Map::new();
         // Only its sources (and their states): the others are not shown to it anywhere.
         m.insert("recorders".into(), crate::ws::only_seen(me, self.recorders.list_json(me.is_admin()), "id"));
         m.insert("status".into(), crate::ws::only_seen(me, self.recorders.status_json(), "id"));
         m.insert("jobs".into(), self.clips.jobs_json(me));
+        // Its sources that Strata Air records now.
+        m.insert("air".into(), crate::ws::only_seen(me, crate::air::json(), "id"));
         m
     }
 }
