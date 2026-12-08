@@ -52,7 +52,6 @@ fn for_me(me: &User, text: &str) -> String {
         Some("schedules") => ("slots", "recorder"),
         Some("recorders") => ("recorders", "id"),
         Some("status") => ("status", "id"),
-        Some("air") => ("recording", "id"),
         _ => return text.to_string(),
     };
     let list = v.get_mut(field).map(Value::take).unwrap_or(Value::Null);

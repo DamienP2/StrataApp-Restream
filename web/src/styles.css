@@ -1933,23 +1933,13 @@ th .gr-ico, .gr-opt .gr-ico { width: 22px; height: 22px; border-radius: 6px; }
 /* L'heure du serveur dans la barre du haut (comme Strata Probe). */
 .lc-rail .lc-out { position: absolute; right: 4px; top: 4px; color: var(--accent-2); }
 
-/* Streamer : les sources en colonne de vignettes (à l'antenne, enregistrées par Air), l'image en grand */
-.sc-edit.st-page { grid-template-columns: 148px minmax(0, 1fr) 330px; }
+/* Streamer : les sources comme la Control Room de LiveCut (la choisie en grand, puis toutes) */
+.sc-edit.st-page { grid-template-columns: 300px minmax(0, 1fr) 330px; }
 .rs-nav { padding: 0; gap: 0; }
+.rs-sel { border-right: 0; border-bottom: 1px solid var(--line); }
 .rs-src-list { display: flex; flex-direction: column; overflow: auto; min-height: 0; }
-.rs-tsrc { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 12px; border-bottom: 1px solid var(--line); cursor: pointer; box-shadow: inset 2px 0 transparent; }
-.rs-tsrc:hover { background: var(--panel-2); }
-.rs-tsrc.sel { background: var(--panel-3); box-shadow: inset 2px 0 0 var(--accent); }
-.rs-tsrc:focus-visible { outline: 1px solid var(--line-2); outline-offset: -1px; }
-.rs-tsrc-pic { position: relative; aspect-ratio: 16 / 9; border-radius: 4px; overflow: hidden; background: repeating-linear-gradient(135deg, #10121a 0 5px, #0c0e15 5px 10px); }
-.rs-tsrc-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.rs-tsrc-pic .st-flag { position: absolute; right: 4px; top: 4px; padding: 1px 5px; font-size: 9.5px; }
-.rs-tsrc-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.rs-tsrc b { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rs-tsrc small { margin-top: -4px; font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Enregistrée par Strata Air : discret, sans cadre. */
-.rs-rec { position: absolute; left: 4px; top: 4px; display: inline-flex; align-items: center; gap: 4px; padding: 1px 5px; border-radius: 4px; background: rgba(5, 6, 10, 0.78); color: #fff; font: 600 9.5px/1.35 var(--mono); letter-spacing: 0.02em; }
-.rs-rec i { width: 6px; height: 6px; border-radius: 50%; background: var(--live); }
+.rs-src { padding: 7px 12px; border-bottom: 1px solid var(--line); }
+.rs-src .st-src-pic { background: repeating-linear-gradient(135deg, #10121a 0 5px, #0c0e15 5px 10px); }
 
 /* « Réception en cours » : une source qui part, ou dont le Core vient de reprendre la lecture. */
 .rx-wait { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: rgba(5, 6, 10, 0.86); color: #d5d9ea; font-size: 12px; font-weight: 600; text-align: center; }

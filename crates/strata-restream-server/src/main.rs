@@ -11,7 +11,6 @@ use std::{
 use tokio::sync::{watch, Notify};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-mod air;
 mod alerts;
 mod api;
 mod auth;
@@ -297,8 +296,6 @@ pub async fn serve(args: RunArgs, stop_rx: watch::Receiver<bool>) -> anyhow::Res
     // The lives under way before the restart start again.
     streams.resume();
     alerts::start(data_dir.clone(), recorders.clone(), streams.clone());
-    // What Strata Air records now: its sources marked REC.
-    air::start(recorders.clone(), events.clone());
     {
         // The sources of the Core, taken as they come and go.
         let recs = recorders.clone();
