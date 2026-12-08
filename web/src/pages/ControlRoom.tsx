@@ -5,7 +5,7 @@
  * zone): it starts by itself and stops at its end. As LiveCut's Control Room.
  */
 import { Flag, Kpi } from '@strata/ui';
-import { CalendarClock, ChevronLeft, ChevronRight, EyeOff, Plus, Radio, Repeat, Square, Trash2, Tv, X } from 'lucide-react';
+import { CalendarClock, ChevronLeft, ChevronRight, Plus, Radio, Repeat, Square, Trash2, Tv, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useShallow } from 'zustand/react/shallow';
@@ -110,13 +110,12 @@ function anchorFor(v: View, ms: number, tz: string): number {
 }
 
 export function ControlRoom() {
-  const { recorders, user, timezone, toast } = useApp(useShallow((s) => ({ recorders: s.recorders, user: s.auth?.user, timezone: s.timezone, toast: s.toast })));
+  const { recorders, user, timezone } = useApp(useShallow((s) => ({ recorders: s.recorders, user: s.auth?.user, timezone: s.timezone })));
   const [dests] = useDestinations();
   const streams = useStreams(1000, true);
   const [rawView, setView] = useDisplayPref<View>('control.view', '6h');
   const view: View = rawView in SPANS ? rawView : '6h';
   const [tab, setTab] = useDisplayPref<string>('control.tab', 'all');
-  const [hidden, setHidden] = useDisplayPref<string[]>('control.hidden', []);
   const [selId, setSel] = useDisplayPref<string>('control.sel', '');
   const [anchor, setAnchor] = useState(() => anchorFor(view, serverNow(), timezone));
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -146,7 +145,7 @@ export function ControlRoom() {
   const mayStop = (s: StreamInfo) => can.has(user, 'stream.run.all') || (can.has(user, 'stream.run.own') && s.byId === user?.id);
 
   const all = (dests ?? []).filter((d) => d.protocol === 'rtmp' || d.protocol === 'rtmps' || d.protocol === 'srt');
-  const list = all.filter((d) => !hidden.includes(d.id));
+  const list = all;
   const live = (id: string) => streams.find((s) => s.destination === id && s.state !== 'failed');
   const protos = [...new Set(list.map((d) => d.protocol))];
   const onAir = list.filter((d) => live(d.id));
@@ -188,10 +187,6 @@ export function ControlRoom() {
   const stop = async (d: Destination) => {
     if (await confirmDialog({ title: t('Stop the live to {name}?', { name: d.name }), confirm: t('Stop'), danger: true })) api('DELETE', `/api/streams/${d.id}`).catch(showError);
   };
-  const hide = (d: Destination) => {
-    setHidden((h) => [...h.filter((x) => x !== d.id), d.id]);
-    toast(t('“{name}” is no longer in the Control Room', { name: d.name }));
-  };
   const menu = (e: React.MouseEvent, d: Destination) => {
     const s = live(d.id);
     openContextMenu(e, [
@@ -199,13 +194,7 @@ export function ControlRoom() {
       ...(program ? [{ label: t('Program a broadcast…'), icon: <CalendarClock size={14} />, onClick: () => fresh(d.id) }] : []),
       { label: t('Open in Streamer'), icon: <Radio size={14} />, onClick: () => void navigate(s ? `/streamer/${s.source}` : '/streamer') },
       ...(s && mayStop(s) ? [{ label: t('Stop the live'), icon: <Square size={12} />, danger: true, onClick: () => void stop(d) }] : []),
-      'sep',
-      { label: t('Take out of the Control Room'), icon: <EyeOff size={14} />, onClick: () => hide(d) },
     ]);
-  };
-  const addMenu = (e: React.MouseEvent) => {
-    const back = all.filter((d) => hidden.includes(d.id));
-    openContextMenu(e, back.length ? back.map((d) => ({ label: d.name, side: PROTO_LABEL[d.protocol], onClick: () => setHidden((h) => h.filter((x) => x !== d.id)) })) : [{ note: t('Every destination is here') }]);
   };
 
   // The figures: on air, programmed to come (in view), sent today by the chosen one, the next broadcast.
@@ -402,9 +391,8 @@ export function ControlRoom() {
         <button type="button" className={tab === 'live' ? 'on' : ''} onClick={() => setTab('live')}>
           <span className="sc-rec" /> {t('On air')} <small>{onAir.length}</small>
         </button>
-        <button type="button" className="rc-add" aria-label={t('Bring back a destination')} data-tip={t('Bring back a destination')} onClick={addMenu}>
-          <Plus size={16} />
-        </button>
+        <span className="spacer" />
+        <span className="rc-hint">{t('Right click on a destination: more actions')}</span>
       </nav>
       {edit && createPortal(<Editor init={edit} dests={list} sources={recorders} tz={timezone} now={now} mayDelete={!!edit.id && mayEdit(edit as Broadcast)} onClose={() => setEdit(null)} />, document.body)}
     </div>
