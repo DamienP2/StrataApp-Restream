@@ -40,5 +40,15 @@ id = "stream.run.all"
 group = "Streamer"
 name = "Lancer et arrêter les lives des autres"
 
+[[rights]]
+id = "control.slots.own"
+group = "Control Room"
+name = "Programmer ses diffusions"
+
+[[rights]]
+id = "control.slots.all"
+group = "Control Room"
+name = "Programmer les diffusions des autres"
+
 [scopes]
 app_sources = true

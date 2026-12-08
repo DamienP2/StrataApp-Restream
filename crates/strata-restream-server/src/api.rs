@@ -47,6 +47,7 @@ pub fn router() -> Router<Shared> {
         .merge(crate::clips::routes())
         .merge(crate::sends::routes())
         .merge(crate::streams::routes())
+        .merge(crate::broadcasts::routes())
 }
 
 #[cfg(test)]
@@ -137,6 +138,7 @@ mod tests {
             ("GET", "/api/slates"),
             ("GET", "/api/program/x"),
             ("GET", "/api/recorders/x/logo"),
+            ("GET", "/api/broadcasts?from=0&to=1"),
         ] {
             assert_eq!(
                 ask(&s, m, p, none, "").await.0,
@@ -156,6 +158,7 @@ mod tests {
             "/api/destinations",
             "/api/recorders",
             "/api/slates",
+            "/api/broadcasts?from=0&to=1",
         ] {
             assert_eq!(ask(&s, "GET", p, access, "").await.0, StatusCode::OK, "{p}");
         }
@@ -177,6 +180,11 @@ mod tests {
             ),
             ("POST", "/api/slates?kind=image&source=x", ""),
             ("DELETE", "/api/slates/i", ""),
+            (
+                "POST",
+                "/api/broadcasts",
+                r#"{"destination":"d","source":"x","days":[1],"start":"10:00","end":"11:00"}"#,
+            ),
         ] {
             assert_eq!(
                 ask(&s, m, p, access, b).await.0,

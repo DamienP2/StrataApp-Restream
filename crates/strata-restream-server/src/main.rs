@@ -14,6 +14,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilte
 mod alerts;
 mod api;
 mod auth;
+mod broadcasts;
 mod clips;
 mod config;
 mod core;
@@ -296,6 +297,8 @@ pub async fn serve(args: RunArgs, stop_rx: watch::Receiver<bool>) -> anyhow::Res
     // The lives under way before the restart start again.
     streams.resume();
     alerts::start(data_dir.clone(), recorders.clone(), streams.clone());
+    // The broadcasts programmed in the Control Room.
+    broadcasts::start(streams.clone());
     {
         // The sources of the Core, taken as they come and go.
         let recs = recorders.clone();

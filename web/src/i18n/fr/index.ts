@@ -6,6 +6,7 @@ import { business } from './business';
 import { streaming } from './streaming';
 import { sends } from './sends';
 import { core } from './core';
+import { control } from './control';
 
 /** Every French text, by part of the interface. */
-export const fr: Record<string, string> = { ...common, ...users, ...system, ...updates, ...business, ...streaming, ...sends, ...core };
+export const fr: Record<string, string> = { ...common, ...users, ...system, ...updates, ...business, ...streaming, ...sends, ...core, ...control };

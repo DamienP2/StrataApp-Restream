@@ -86,6 +86,8 @@ export const users: Record<string, string> = {
   'Control the mixer': 'Contrôle du mélangeur',
   'Start and stop their streams': 'Lancement et arrêt de ses diffusions',
   "Start and stop the others' streams": 'Lancement et arrêt des diffusions des autres',
+  'Program their broadcasts': 'Programmer ses diffusions',
+  "Program the others' broadcasts": 'Programmer les diffusions des autres',
   See: 'Voir',
   Upload: 'Uploader',
   Theirs: 'Uniquement les siens',

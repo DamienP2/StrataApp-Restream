@@ -12,11 +12,13 @@ use crate::{
 
 /// The rights, in the order shown, each with its part of the app, the clips' "theirs" / "the
 /// others'" (else empty), and what it lets do (English).
-pub static PERMS: [(&str, &str, &str, &str); 4] = [
+pub static PERMS: [(&str, &str, &str, &str); 6] = [
     ("stream.access", "Streamer", "", "Access"),
     ("stream.mixer", "Streamer", "", "Control the mixer"),
     ("stream.run.own", "Streamer", "", "Start and stop their streams"),
     ("stream.run.all", "Streamer", "", "Start and stop the others' streams"),
+    ("control.slots.own", "Control Room", "", "Program their broadcasts"),
+    ("control.slots.all", "Control Room", "", "Program the others' broadcasts"),
 ];
 
 /// A right of an earlier version as today's (today's as itself): nothing allowed is taken away.

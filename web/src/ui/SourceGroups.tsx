@@ -12,7 +12,7 @@ import { Receiving, receiving } from './Receiving';
 
 /** The picture of a source now: the Core's (any source of the Core, received here or not),
  * else what it records here; refreshed every `ms`. */
-function usePicture(rec: Recorder | undefined, live: boolean, ms: number) {
+export function usePicture(rec: Recorder | undefined, live: boolean, ms: number) {
   const [n, setN] = useState(0);
   const [ok, setOk] = useState(true);
   const core = rec?.protocol === 'core';

@@ -1949,3 +1949,86 @@ th .gr-ico, .gr-opt .gr-ico { width: 22px; height: 22px; border-radius: 6px; }
 /* Un récepteur 2110 débranché par le contrôleur NMOS : un rond vide, sans rotation. */
 .rx-off { width: 10px; height: 10px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.45); }
 .sc-grp-pic { position: relative; }
+
+/* Control Room : les destinations, ce qu'elles envoient, leurs diffusions (bordures neutres) */
+.rc { height: 100%; display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
+.rc-tabs { flex: none; display: flex; align-items: center; gap: 4px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel); overflow-x: auto; }
+.rc-tabs button { flex: none; display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--text-3); padding: 6px 10px; border-radius: 6px; font-weight: 500; cursor: pointer; }
+.rc-tabs button:hover { color: var(--text); }
+.rc-tabs button.on { background: var(--panel-3); color: var(--text); }
+.rc-tabs small { font-size: 11px; color: var(--text-3); }
+.rc-tabs .sc-rec { width: 6px; height: 6px; animation: none; box-shadow: none; }
+.rc-top { flex: none; display: grid; grid-template-columns: 300px minmax(0, 1fr); border-bottom: 1px solid var(--line); }
+.rc-sel { padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; background: var(--panel); border-right: 1px solid var(--line); min-width: 0; }
+.rc-sel-pic { position: relative; aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden; background: #05060a; }
+.rc-sel-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rc-sel-live { position: absolute; left: 8px; top: 8px; display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: 4px; background: var(--live-btn); color: #fff; font-size: 10.5px; font-weight: 600; }
+.rc-sel-live .sc-rec { width: 6px; height: 6px; background: #fff; box-shadow: none; }
+.rc-off { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-3); font: 600 11px var(--mono); background: repeating-linear-gradient(135deg, #10121a 0 5px, #0c0e15 5px 10px); }
+.rc-sel-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rc-sel-name b { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; font-size: 12px; }
+.rc-kv > span:nth-child(odd) { color: var(--text-3); }
+.rc-kv > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-right { display: flex; flex-direction: column; min-width: 0; }
+.rc-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.rc-range { display: inline-block; font-size: 14px; margin-left: 6px; }
+.rc-range::first-letter { text-transform: uppercase; }
+.rc-key { display: inline-flex; align-items: center; gap: 14px; margin-right: 8px; font-size: 12px; color: var(--text-3); }
+.rc-key > span { display: inline-flex; align-items: center; gap: 6px; }
+.rc-key i { width: 16px; height: 10px; border-radius: 3px; }
+.rc-key i.sent { background: #000; border: 1px solid var(--line-2); }
+.rc-key i.slot { background: var(--accent-soft); border: 1px solid var(--line-2); }
+.rc-head .btn.primary { border-color: transparent; }
+.rc-kpis { display: flex; gap: 22px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.rc-kpis b { display: block; font-size: 20px; font-weight: 700; }
+.rc-kpis span { font-size: 11.5px; color: var(--text-3); }
+.rc-next { flex: 1; display: flex; flex-direction: column; padding: 4px 14px 8px; min-height: 0; overflow: auto; }
+.rc-nx { display: grid; grid-template-columns: 120px minmax(0, 170px) minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 6px 0; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--text); text-align: left; font-size: 12.5px; cursor: pointer; }
+.rc-nx:last-child { border-bottom: 0; }
+.rc-nx .mono { font-size: 12px; color: var(--text-2); }
+.rc-nx b, .rc-nx-src { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-nx-src { display: flex; align-items: center; gap: 6px; color: var(--text-2); }
+.rc-nx small { color: var(--text-3); font-size: 11.5px; }
+.rc-grid { flex: 1; min-height: 0; overflow: auto; }
+.rc-row { display: grid; grid-template-columns: 330px minmax(0, 1fr); border-bottom: 1px solid var(--line); min-height: 80px; }
+.rc-row.axis { min-height: 28px; position: sticky; top: 0; z-index: 3; background: var(--panel-2); }
+.rc-row.axis > div:first-child { border-right: 1px solid var(--line); }
+.rc-name { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-right: 1px solid var(--line); cursor: pointer; min-width: 0; }
+.rc-row.sel .rc-name { background: var(--panel-3); }
+.rc-th { position: relative; flex: none; width: 112px; aspect-ratio: 16 / 9; border-radius: 5px; overflow: hidden; background: #05060a; }
+.rc-th img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rc-th .st-flag { position: absolute; left: 4px; top: 4px; padding: 1px 5px; font-size: 9.5px; }
+.rc-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+.rc-dn { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.rc-dn b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-src { font-size: 12px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-src em { font-style: normal; color: var(--text-3); }
+.rc-acts { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.rc-stop { background: var(--live-btn); border-color: transparent; color: #fff; }
+.rc-stop:hover:not(:disabled) { background: var(--live); border-color: transparent; color: #fff; }
+.rc-pick .dd-btn { height: 26px; font-size: 12px; }
+.rc-lane { position: relative; overflow: hidden; }
+.rc-lane.edit { cursor: crosshair; }
+.rc-hr { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; padding-left: 4px; font: 11px var(--mono); color: var(--text-3); border-left: 1px solid var(--line); white-space: nowrap; }
+.rc-hr.day { font-family: inherit; font-size: 12px; text-transform: capitalize; padding-left: 8px; }
+.rc-line { position: absolute; top: 0; bottom: 0; border-left: 1px dashed var(--line); pointer-events: none; }
+.rc-past { position: absolute; left: 0; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--text-3) 9%, transparent) 0 4px, transparent 4px 9px); pointer-events: none; }
+.rc-now { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--live); pointer-events: none; z-index: 2; }
+.rc-blk { position: absolute; top: 20px; bottom: 14px; display: flex; align-items: center; gap: 5px; padding: 0 6px; border-radius: 5px; border: 1px solid var(--line-2); font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; box-sizing: border-box; cursor: default; }
+.rc-blk > span { overflow: hidden; text-overflow: ellipsis; }
+.rc-blk.sent { background: #000; color: var(--text-2); }
+.rc-blk.live { background: color-mix(in srgb, var(--live) 18%, transparent); }
+.rc-blk.slot { background: var(--accent-soft); color: var(--accent-2); }
+.rc-blk.repeat { border-style: dashed; }
+.rc-blk.past { background: var(--panel-3); color: var(--text-3); }
+.rc-blk.paused { opacity: 0.4; }
+.rc-blk.click { cursor: pointer; }
+.rc-blk.click:hover { filter: brightness(1.15); }
+.rc-cont { position: absolute; top: 20px; bottom: 14px; display: flex; align-items: center; gap: 6px; padding-left: 8px; font-size: 11px; font-weight: 600; white-space: nowrap; color: var(--text); pointer-events: none; z-index: 1; }
+.rc-cont .sc-rec { width: 6px; height: 6px; }
+.rc-modal { width: min(620px, 100%); }
+.rc-modal > .segmented { align-self: flex-start; }
+.rc-modal > .segmented button { padding: 4px 12px; font-size: 12.5px; }
+.rc-modal .sc-days .btn.on { border-color: var(--line-2); background: var(--panel-3); color: var(--text); }
+@media (max-width: 900px) { .rc-top { grid-template-columns: 1fr; } .rc-sel { border-right: 0; border-bottom: 1px solid var(--line); } .rc-row { grid-template-columns: 220px minmax(0, 1fr); } .rc-th { display: none; } .rc-key { display: none; } }

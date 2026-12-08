@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect } from 'react';
-import { ArrowUpRight, AudioLines, Ban, CircleHelp, Moon, Radio, Settings, Sun, Video } from 'lucide-react';
+import { ArrowUpRight, AudioLines, Ban, CalendarClock, CircleHelp, Moon, Radio, Settings, Sun, Video } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { loadDisplayPrefs, useDisplayPref, useDisplayPrefs } from './displayPrefs';
 import { t, useLang } from './i18n';
@@ -19,6 +19,7 @@ import { UserMenu } from './ui/UserMenu';
 import type { StreamerShow } from './types';
 
 const Streamer = lazy(() => import('./pages/Streamer').then((m) => ({ default: m.Streamer })));
+const ControlRoom = lazy(() => import('./pages/ControlRoom').then((m) => ({ default: m.ControlRoom })));
 const Help = lazy(() => import('./pages/Help').then((m) => ({ default: m.Help })));
 
 export function App() {
@@ -127,6 +128,7 @@ function Shell({ route }: { route: Route }) {
   // The pages its groups open (Système › Accès › Autorisations).
   const pages = {
     streamer: can.has(user, 'stream.access'),
+    schedule: can.has(user, 'stream.access'),
   };
   const home = pages.streamer ? '/streamer' : '/help';
   const streamer = pages.streamer;
@@ -153,11 +155,14 @@ function Shell({ route }: { route: Route }) {
     case 'streamer':
       page = streamer ? <Streamer source={route.source} /> : null;
       break;
+    case 'schedule':
+      page = pages.schedule ? <ControlRoom /> : null;
+      break;
     default:
       page = null;
   }
   // The page's name, in the middle of the top bar.
-  const title = { streamer: t('Streamer'), system: t('Settings'), help: t('Help') }[route.page as string] ?? '';
+  const title = { streamer: t('Streamer'), schedule: 'Control Room', system: t('Settings'), help: t('Help') }[route.page as string] ?? '';
   if (nothing) {
     page = (
       <div className="no-rights">
@@ -184,6 +189,7 @@ function Shell({ route }: { route: Route }) {
         {!nothing && (
           <aside className="lc-rail" aria-label={t('Pages')}>
             {streamer && <Tab on={route.page === 'streamer'} icon={<Radio size={19} />} label={t('Streamer')} path="/streamer" />}
+            {pages.schedule && <Tab on={route.page === 'schedule'} icon={<CalendarClock size={19} />} label="Control Room" path="/schedule" />}
             <span className="spacer" />
             {system && (
               <>

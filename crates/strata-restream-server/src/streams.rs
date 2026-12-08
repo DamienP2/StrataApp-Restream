@@ -401,6 +401,8 @@ pub struct Streams {
     failed: Mutex<HashMap<String, Failed>>,
     /// The server is stopping: its lives stay in `lives.json`, to start again.
     closing: AtomicBool,
+    /// The broadcasts programmed in the Control Room, and what each destination sent.
+    pub plan: crate::broadcasts::Plan,
 }
 
 struct Failed {
@@ -423,7 +425,24 @@ static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 impl Streams {
     pub fn start(data_dir: &Path, recorders: Arc<Manager>, programs: Arc<crate::program::Programs>, events: Events) -> Arc<Streams> {
-        Arc::new(Streams { data_dir: data_dir.to_path_buf(), recorders, programs, events, sessions: Mutex::new(HashMap::new()), failed: Mutex::new(HashMap::new()), closing: AtomicBool::new(false) })
+        let plan = crate::broadcasts::Plan::load(data_dir);
+        Arc::new(Streams { data_dir: data_dir.to_path_buf(), recorders, programs, events, sessions: Mutex::new(HashMap::new()), failed: Mutex::new(HashMap::new()), closing: AtomicBool::new(false), plan })
+    }
+
+    /// The server's time zone (the Core's).
+    pub fn tz(&self) -> jiff::tz::TimeZone {
+        self.recorders.tz()
+    }
+
+    /// The source a destination sends now (not one being stopped).
+    pub fn source_of(&self, dest_id: &str) -> Option<String> {
+        self.sessions.lock().unwrap().get(dest_id).filter(|s| !*s.stop.borrow()).map(|s| s.source.clone())
+    }
+
+    /// A live that could not start, shown with why (as a live that never started).
+    pub fn fail(&self, dest_id: &str, source: &str, message: String) {
+        self.failed.lock().unwrap().insert(dest_id.to_string(), Failed { source: source.to_string(), message, at: now_ms() });
+        self.changed();
     }
 
     /// Changes the lives written: `f` gets them, and changes them.
@@ -553,7 +572,16 @@ impl Streams {
 
     /// Sends a source to a destination (a destination sends one source at a time).
     pub fn begin(self: &Arc<Self>, dest_id: &str, source: &str, o: &Overrides, who: &crate::auth::User) -> Result<(), String> {
-        self.begin_live(&Live { destination: dest_id.into(), source: source.into(), overrides: o.clone(), by: who.username.clone(), by_id: who.id.clone(), token: rand_key() }, false)
+        self.begin_as(dest_id, source, o, &who.username, &who.id)
+    }
+
+    /// Sends a source to a destination in someone's name (a programmed broadcast: in the name of
+    /// who programmed it), replacing what it sends.
+    pub fn begin_as(self: &Arc<Self>, dest_id: &str, source: &str, o: &Overrides, by: &str, by_id: &str) -> Result<(), String> {
+        if self.source_of(dest_id).is_some_and(|x| x != source) {
+            self.end(dest_id);
+        }
+        self.begin_live(&Live { destination: dest_id.into(), source: source.into(), overrides: o.clone(), by: by.into(), by_id: by_id.into(), token: rand_key() }, false)
     }
 
     /// Who started the live to this destination (account id), if one is under way.
@@ -607,6 +635,11 @@ impl Streams {
                 let _ = tokio::time::timeout(Duration::from_secs(5), done.wait_for(|d| *d)).await;
             }
             me.run(session.clone(), d).await;
+            // What it sent, for the Control Room.
+            let since = session.stats.lock().unwrap().live_since;
+            if let Some(from) = since {
+                me.plan.aired(&session.dest, &session.source, from, now_ms());
+            }
             // Stopped, or never started: not to start again. The server stopping: it stays.
             if !me.closing.load(Ordering::Relaxed) {
                 me.lives(|all| all.retain(|x| x.token != session.token));

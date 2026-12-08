@@ -15,12 +15,17 @@ Streamer de Strata LiveCut, sorti en appli à part.
 - **Directs** : chaque direct vers une destination est une sortie réseau du Core, ouverte au départ
   et retirée à l'arrêt ; le Core l'encode et l'envoie, et réessaie seul quand le lien tombe. Les
   directs en cours repartent d'eux-mêmes après un redémarrage.
+- **Control Room** : les destinations, chacune avec la source qu'elle envoie, et la journée (ou la
+  semaine) de leurs diffusions : ce qu'elles ont envoyé (8 jours gardés), ce qu'elles envoient, ce
+  qui est programmé. Une diffusion se programme sur une destination avec une source, une fois ou
+  certains jours de la semaine (fuseau du serveur) : elle part seule (le direct en cours sur la
+  destination remplacé) et s'arrête à sa fin, sauf si quelqu'un l'a changée entre-temps.
 
 ## Réglages
 
 *Réglages* (administrateurs) : les destinations (adresse, clé, encodage, ce que l'opérateur peut
 changer), ce que chaque groupe du Core peut faire (accès, mélangeur, lancer ses directs ou ceux des
-autres) et le délai du direct affiché.
+autres, programmer ses diffusions ou celles des autres) et le délai du direct affiché.
 
 ## Ce que fait le Core
 
