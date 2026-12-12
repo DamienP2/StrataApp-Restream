@@ -9,7 +9,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useShallow } from 'zustand/react/shallow';
-import { AlertTriangle, CalendarClock, Check, Play, Plug, Radio, RadioTower, Square } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Play, Radio, RadioTower, Square } from 'lucide-react';
 import { useDisplayPref } from '../displayPrefs';
 import { api, can, serverNow, useApp } from '../store';
 import { lang, locale, t, tc, tn } from '../i18n';
@@ -42,7 +42,7 @@ export function Streamer({ source }: { source?: string }) {
   // With the lives that could not start (said on their destination, with why).
   const all = useStreams(1000, true);
   const streams = all.filter((s) => s.state !== 'failed');
-  const [dests] = useDestinations();
+  const [dests, , destsError] = useDestinations();
   const [last, setLast] = useDisplayPref<string | null>('streamer.source', null);
   const known = (x?: string | null) => !!x && recorders.some((r) => r.id === x);
   // The source asked for; else the last one seen, else the first (it is received once shown).
@@ -61,7 +61,7 @@ export function Streamer({ source }: { source?: string }) {
         onAir={(r) => streams.filter((s) => s.source === r.id).length}
       />
       {rec ? <Center key={rec.id} rec={rec} /> : <div className="sc-center"><Empty icon={RadioTower} text={t('No recorder')} /></div>}
-      <aside className="panel right st-panel">{rec && <DestPanel rec={rec} dests={dests} streams={streams} failed={all.filter((s) => s.state === 'failed')} />}</aside>
+      <aside className="panel right st-panel">{rec && <DestPanel rec={rec} dests={dests} destsError={destsError} streams={streams} failed={all.filter((s) => s.state === 'failed')} />}</aside>
     </section>
   );
 }
@@ -253,18 +253,15 @@ function Timecode({ wall, fps, timezone }: { wall: React.RefObject<number | null
   return <span className="st-tc pg-tc">{text}</span>;
 }
 
-/** What the operator gives for a live (when handed over), and the last test of each destination. */
+/** What the operator gives for a live: its stream key (a destination without one in the Core). */
 interface Draft {
   key: string;
-  url: string;
-  videoKbps: number;
-  test?: { busy: boolean; ok?: boolean; text?: string };
 }
 
-/** How long a trouble or a test's answer stays on a card. */
+/** How long a trouble stays on a card. */
 const SAID_MS = 8000;
 
-function DestPanel({ rec, dests, streams, failed }: { rec: Recorder; dests: Destination[] | null; streams: StreamInfo[]; failed: StreamInfo[] }) {
+function DestPanel({ rec, dests, destsError, streams, failed }: { rec: Recorder; dests: Destination[] | null; destsError: string; streams: StreamInfo[]; failed: StreamInfo[] }) {
   // Streaming: its own lives, or the others' too; a live stopped by who may.
   const me = useApp((s) => s.auth?.user);
   const run = can.has(me, 'stream.run.own') || can.has(me, 'stream.run.all');
@@ -287,12 +284,12 @@ function DestPanel({ rec, dests, streams, failed }: { rec: Recorder; dests: Dest
     return () => clearInterval(i);
   }, [counting]);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
-  const draft = (d: Destination): Draft => drafts[d.id] ?? { key: '', url: d.url ?? '', videoKbps: d.videoKbps ?? 6000 };
+  const draft = (d: Destination): Draft => drafts[d.id] ?? { key: '' };
   const setDraft = (d: Destination, p: Partial<Draft>) => setDrafts((x) => ({ ...x, [d.id]: { ...draft(d), ...p } }));
   const nameOf = (id: string) => recorders.find((r) => r.id === id)?.name ?? id;
   const overrides = (d: Destination) => {
     const x = draft(d);
-    return { key: d.keyLive ? x.key : '', url: d.exposeUrl ? x.url : '', videoKbps: d.exposeBitrate ? x.videoKbps : 0 };
+    return { key: d.keyLive ? x.key : '' };
   };
   /** Starts (true: done; false: refused by the guard, which said why). */
   const start = async (d: Destination): Promise<boolean> => {
@@ -339,19 +336,6 @@ function DestPanel({ rec, dests, streams, failed }: { rec: Recorder; dests: Dest
     for (const d of ready) if (!(await start(d))) break;
     setStarting(false);
   };
-  const test = async (d: Destination) => {
-    setDraft(d, { test: { busy: true } });
-    let shown: Draft['test'];
-    try {
-      const r = await api<{ ms: number; keyChecked: boolean }>('POST', `/api/destinations/${d.id}/test`, overrides(d));
-      shown = { busy: false, ok: true, text: r.keyChecked ? t('Test passed · {ms} ms: ready', { ms: r.ms }) : t('The server answers ({ms} ms): give the key of this live', { ms: r.ms }) };
-    } catch (e) {
-      shown = { busy: false, ok: false, text: t('Test failed: {why}', { why: t((e as Error).message) }) };
-    }
-    setDraft(d, { test: shown });
-    // Read, then gone (unless another test said something since).
-    window.setTimeout(() => setDrafts((x) => (x[d.id]?.test === shown ? { ...x, [d.id]: { ...x[d.id], test: undefined } } : x)), SAID_MS);
-  };
   // A trouble said on a card a few seconds, from when it first shows (none while connecting: the
   // chip says it).
   const firstSeen = useRef(new Map<string, number>());
@@ -372,7 +356,7 @@ function DestPanel({ rec, dests, streams, failed }: { rec: Recorder; dests: Dest
           </button>
         )}
       </header>
-      {dests && dests.length === 0 && <Empty icon={Radio} text={t('No destination')} />}
+      {dests && dests.length === 0 && <Empty icon={Radio} text={destsError ? t(destsError) : t('No destination')} />}
       <div className="st-cards">
         {[...(dests ?? [])]
           // Those sending this source first, then the free ones, the busy ones last.
@@ -449,31 +433,13 @@ function DestPanel({ rec, dests, streams, failed }: { rec: Recorder; dests: Dest
                 )}
                 {refused && (
                   <div className="st-note bad">
-                    <AlertTriangle size={11} /> {refused.message.startsWith("the destination's server cut the link") ? said(refused.message) : t('Could not start: {why}', { why: said(refused.message) })}
+                    <AlertTriangle size={11} /> {refused.message.startsWith("the destination's server cut the link") || refused.message.startsWith('the destination is no longer') ? said(refused.message) : t('Could not start: {why}', { why: said(refused.message) })}
                   </div>
                 )}
                 {run && !on && !busy && (
                   <>
-                    {d.keyLive && <input className="st-input" type="password" value={x.key} autoComplete="off" spellCheck={false} placeholder={t('Stream key of this live')} onChange={(e) => setDraft(d, { key: e.target.value, test: undefined })} />}
-                    {d.exposeUrl && <input className="st-input" value={x.url} spellCheck={false} placeholder={t('Server address')} onChange={(e) => setDraft(d, { url: e.target.value, test: undefined })} />}
-                    {d.exposeBitrate && (
-                      <label className="st-slider">
-                        <span className="st-slider-head">
-                          {t('Video bitrate')}
-                          <b>{mbps(x.videoKbps, locale())}</b>
-                        </span>
-                        <input type="range" min={0.5} max={25} step={0.5} value={x.videoKbps / 1000} onChange={(e) => setDraft(d, { videoKbps: Math.round(Number(e.target.value) * 1000) })} />
-                      </label>
-                    )}
-                    {x.test?.text && (
-                      <span className={`st-note ${x.test.ok ? 'ok' : 'bad'}`}>
-                        {x.test.ok ? <Check size={11} /> : <AlertTriangle size={11} />} {x.test.text}
-                      </span>
-                    )}
+                    {d.keyLive && <input className="st-input" type="password" value={x.key} autoComplete="off" spellCheck={false} placeholder={t('Stream key of this live')} onChange={(e) => setDraft(d, { key: e.target.value })} />}
                     <div className="st-card-act">
-                      <button type="button" className="btn ghost st-test" disabled={x.test?.busy} data-tip={t('Test')} onClick={() => void test(d)}>
-                        <Plug size={13} className={x.test?.busy ? 'spin' : undefined} />
-                      </button>
                       <button type="button" className="btn primary" disabled={starting || (d.keyLive && !x.key.trim())} onClick={() => void start(d)}>
                         <Play size={12} /> {t('Go live')}
                       </button>

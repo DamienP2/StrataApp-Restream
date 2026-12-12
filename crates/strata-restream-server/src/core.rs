@@ -1,7 +1,8 @@
 //! Ce que Restream demande au Core, sur la machine (`STRATA_CORE_URL`) : les sources du serveur
 //! et l'état de chacune (`/api/sources`), le matériel partagé (`/api/hardware/shared` : flux
 //! réseau reçus et leur relais), les groupes et les comptes (`/api/people/shared`), les sorties
-//! réseau que le Streamer alimente (`/api/streams/app/outputs`) et les alertes (`/api/health/alerts/app`).
+//! réseau réservées au Streamer (`/api/apps/<id>/destinations`) et les alertes
+//! (`/api/health/alerts/app`).
 //! Les réponses sont gardées un instant : plusieurs écrans ouverts ne multiplient pas les appels.
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -243,11 +244,6 @@ impl Core {
             .limit(4 << 20)
             .read_to_vec()
             .map_err(|e| format!("Core {path}: {e}"))
-    }
-
-    pub fn delete(&self, path: &str) -> Result<Value, String> {
-        let url = format!("{}{path}", self.base);
-        Self::answer(path, self.agent.delete(&url).header(APP_HEADER, app_id()).call())
     }
 
     /// Les sources du serveur (gardées 2 s).

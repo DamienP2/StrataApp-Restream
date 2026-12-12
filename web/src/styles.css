@@ -1498,7 +1498,6 @@ button.load-gauge:hover { background: var(--panel-2); border-color: var(--line);
 .st-countdown span { display: inline-flex; align-items: center; gap: 6px; }
 .st-countdown b { font: 700 12.5px var(--mono); color: var(--text); white-space: nowrap; }
 .st-countdown i { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--warn); transition: width 1s linear; }
-.st-test { flex: none !important; width: 38px; padding: 0; justify-content: center; border: 1px solid var(--line-2) !important; background: var(--panel-3) !important; }
 .st-card-act { display: flex; gap: 8px; }
 .st-card-act .btn { flex: 1; justify-content: center; }
 .st-input { height: 30px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel-3); color: var(--text); font: 12.5px Inter, sans-serif; }

@@ -201,7 +201,7 @@ fn tick(streams: &Arc<Streams>, tz: &jiff::tz::TimeZone, now: i64) {
         }
         // Already sending it (after a restart, or started by hand): it stops at the end.
         if streams.source_of(&b.destination).as_deref() != Some(b.source.as_str()) {
-            let o = Overrides { key: b.key.clone(), ..Default::default() };
+            let o = Overrides { key: b.key.clone() };
             if let Err(e) = streams.begin_as(&b.destination, &b.source, &o, &b.by_name, &b.by) {
                 tracing::warn!("programmed broadcast to {}: {e}", streams.name_of(&b.destination));
                 streams.fail(&b.destination, &b.source, e);

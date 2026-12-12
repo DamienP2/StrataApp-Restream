@@ -1,14 +1,14 @@
-//! Streaming (Streamer page): a source sent live to destinations (Système › Destinations: RTMP,
-//! RTMPS or SRT encoders and platforms). The source's programme (the Streamer's image, overlay
-//! and sound, `program.rs`) is written in MXL (`engine::program_flow`); each live is a network
-//! output of the Core (`/api/streams/app/outputs`), which reads it, encodes it and sends it, and
-//! tries again by itself when the link falls: starting or stopping one never touches the
-//! recording.
+//! Streaming (Streamer page): a source sent live to the destinations Strata Core reserves for
+//! Restream (network streams, NDI, SDI, ST 2110: set in the Core, where each destination says
+//! what feeds it; Restream neither makes nor removes one). The source's programme (the
+//! Streamer's image, overlay and sound, `program.rs`) is written in MXL (`engine::program_flow`);
+//! each live starts the destination with it (`/api/apps/<id>/destinations/<dest>/start`), the
+//! Core encodes it and sends it, and tries again by itself when the link falls: starting or
+//! stopping one never touches the recording.
 //!
-//! A destination's secrets (stream key, SRT passphrase) are masked for everyone; an operator
-//! sees only its name, its type, its server's host and what the admin hands to them (a key
-//! given for each live, the server's address, the bitrate). A key given for a live is kept for
-//! that live only: in memory, and in `lives.json` (readable by the service alone) until it stops.
+//! An operator sees only a destination's name, its type and its server's host. A key given for
+//! a live (a destination without one in the Core) is kept for that live only: in memory, and in
+//! `lives.json` (readable by the service alone) until it stops.
 //!
 //! The lives under way are written in `lives.json`: after a restart of the server (an update, a
 //! reboot, a crash) they start again by themselves. Only a stop asked for (or a live that never
@@ -25,7 +25,7 @@ use std::{
 
 use axum::{
     extract::{Path as UrlPath, State},
-    routing::{delete, get, post, put},
+    routing::{delete, get, post},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -33,7 +33,7 @@ use serde_json::{json, Value};
 use tokio::sync::watch;
 
 use crate::{
-    api::{bad, not_found, require, ApiResult},
+    api::{bad, require, ApiResult},
     auth::CurrentUser,
     recorder::{now_ms, Manager, MASKED},
     state::{Audience, Events, Shared},
@@ -66,9 +66,6 @@ pub struct Destination {
     /// What the operator may change in the Streamer: the server's address, the video bitrate.
     pub expose_url: bool,
     pub expose_bitrate: bool,
-    /// A network destination of the Core (Strata Core › Destinations): set there, its key with it.
-    #[serde(skip)]
-    pub core: bool,
 }
 
 impl Destination {
@@ -79,33 +76,6 @@ impl Destination {
     fn host(&self) -> String {
         let rest = self.url.split_once("://").map(|(_, r)| r).unwrap_or(&self.url);
         rest.split(['/', '?']).next().unwrap_or("").to_string()
-    }
-    fn validate(&self) -> Result<(), String> {
-        if self.name.trim().is_empty() {
-            return Err("the name cannot be empty".into());
-        }
-        let scheme = match self.protocol.as_str() {
-            "rtmp" => "rtmp://",
-            "rtmps" => "rtmps://",
-            "srt" => "srt://",
-            _ => return Err("the destination is rtmp, rtmps or srt".into()),
-        };
-        if !self.url.starts_with(scheme) || self.host().is_empty() {
-            return Err(format!("the address starts with {scheme}"));
-        }
-        if self.srt() && !self.passphrase.is_empty() && self.passphrase != MASKED && !(10..=79).contains(&self.passphrase.chars().count()) {
-            return Err("the srt passphrase has 10 to 79 characters".into());
-        }
-        if !matches!(self.encode.as_str(), "copy" | "h264") {
-            return Err("the encoding is copy or h264".into());
-        }
-        if self.encode == "h264" && !(300..=50_000).contains(&self.video_kbps) {
-            return Err("the video bitrate is 0.3 to 50 mb/s".into());
-        }
-        if self.audio_kbps != 0 && !(64..=320).contains(&self.audio_kbps) {
-            return Err("the audio bitrate is 64 to 320 kb/s".into());
-        }
-        Ok(())
     }
     /// For an admin: everything but the secrets.
     fn public(&self) -> Value {
@@ -131,52 +101,23 @@ impl Destination {
     }
 }
 
-/// What a live may change from the destination's settings (the operator's, when handed over).
+/// What a live gives: the stream key of this live (a destination without one in the Core).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Overrides {
     pub key: String,
-    pub url: String,
-    pub video_kbps: u32,
 }
 
-/// The destination as it is sent to: its settings with what this live changed.
+/// The destination as it is sent to: set in the Core, with the key given for this live when it
+/// has none there.
 fn effective(d: &Destination, o: &Overrides) -> Result<Destination, String> {
     let mut d = d.clone();
-    // The Core's: set there; only a key given for this live (when it has none).
-    if d.core {
-        if d.key_live {
-            if o.key.trim().is_empty() {
-                return Err("give the stream key of this live".into());
-            }
-            d.key = o.key.trim().to_string();
-        }
-        return Ok(d);
-    }
     if d.key_live {
-        if o.key.trim().is_empty() && !d.srt() {
+        if o.key.trim().is_empty() {
             return Err("give the stream key of this live".into());
         }
         d.key = o.key.trim().to_string();
     }
-    if d.expose_url && !o.url.trim().is_empty() {
-        let saved = d.host().to_ascii_lowercase();
-        d.url = o.url.trim().to_string();
-        // Another server: the saved secrets are not sent to it (the live gives its own key).
-        if d.host().to_ascii_lowercase() != saved {
-            d.passphrase.clear();
-            if !d.key_live {
-                d.key = o.key.trim().to_string();
-            }
-        }
-    }
-    if d.expose_bitrate && o.video_kbps > 0 {
-        d.video_kbps = o.video_kbps.clamp(300, 50_000);
-        if d.encode == "copy" {
-            d.encode = "h264".into();
-        }
-    }
-    d.validate()?;
     Ok(d)
 }
 
@@ -187,44 +128,6 @@ fn target(d: &Destination) -> String {
     } else {
         format!("{}/{}", d.url.trim_end_matches('/'), d.key)
     }
-}
-
-/// The Core's output of a live to a destination (its id: `<app>-live-<destination>`).
-fn live_output(dest: &str) -> String {
-    format!("live-{dest}").to_ascii_lowercase()
-}
-
-/// What the Core is asked to send: the programme's flow to this destination, encoded as it says.
-fn core_output(d: &Destination, source: &str, label: &str, fps: Option<f64>) -> Value {
-    let encode = d.encode == "h264";
-    // The picture's height (and the programme's rate) when encoded again; else the programme's own.
-    let format = match (encode, d.height, fps) {
-        (true, h @ (480 | 576 | 720 | 1080 | 2160), Some(f)) if f > 0.0 => {
-            let r = (f * 100.0).round() / 100.0;
-            if r.fract() == 0.0 {
-                format!("{h}p{r:.0}")
-            } else {
-                format!("{h}p{r}")
-            }
-        }
-        _ => String::new(),
-    };
-    let mut opts = json!({});
-    if d.srt() {
-        opts = json!({ "srtMode": "caller", "srtLatencyMs": d.latency.max(20), "srtPassphrase": d.passphrase });
-    }
-    json!({
-        "app": crate::core::app_id(),
-        "name": label,
-        "source": crate::engine::program_flow(source),
-        "url": d.url,
-        "key": if d.srt() { String::new() } else { d.key.clone() },
-        "format": format,
-        "videoKbps": if d.video_kbps > 0 { d.video_kbps } else { 6000 },
-        "audioKbps": if d.audio_kbps > 0 { d.audio_kbps } else { 160 },
-        "opts": opts,
-        "enabled": true,
-    })
 }
 
 /// The Core's destinations, as last read (when, what).
@@ -238,8 +141,8 @@ pub fn forget_core_destinations() {
     }
 }
 
-/// The Core's destinations Restream may use (Strata Core › Restream › Destinations), read again
-/// after 2 s; None: an older Core (Restream's own list then).
+/// The Core's destinations reserved for Restream, read again after 2 s; None: a Core too old to
+/// list them.
 fn core_destinations() -> Option<Vec<Value>> {
     if let Some((t, v)) = CORE_DESTS.lock().unwrap().as_ref() {
         if t.elapsed() < Duration::from_secs(2) {
@@ -249,10 +152,12 @@ fn core_destinations() -> Option<Vec<Value>> {
     let path = format!("/api/apps/{}/destinations", crate::core::encode(&crate::core::app_id()));
     let v = match crate::core::core().get(&path) {
         Ok(v) => v["destinations"].as_array().cloned(),
-        // An older Core, without this list: Restream's own.
-        Err(e) if e.contains("404") => None,
-        // The Core not answering now: what it last said, else none (never Restream's own list,
-        // which it may not allow).
+        // A Core without this list: none, and said.
+        Err(e) if e.contains("404") => {
+            tracing::warn!("Strata Core does not list the destinations of the apps: update it");
+            None
+        }
+        // The Core not answering now: what it last said, else none.
         Err(_) => Some(CORE_DESTS.lock().unwrap().as_ref().and_then(|(_, v)| v.clone()).unwrap_or_default()),
     };
     *CORE_DESTS.lock().unwrap() = Some((std::time::Instant::now(), v.clone()));
@@ -271,63 +176,37 @@ fn from_core(v: &Value) -> Destination {
             protocol: kind.to_string(),
             url,
             encode: "copy".into(),
-            core: true,
             ..Destination::default()
         };
     }
     let protocol = url.split("://").next().unwrap_or("").to_ascii_lowercase();
-    let srt = protocol == "srt";
+    // RTMP without a key set in the Core: given for each live.
+    let key_live = protocol.starts_with("rtmp") && !v["hasKey"].as_bool().unwrap_or(false);
     Destination {
         id: v["id"].as_str().unwrap_or("").to_string(),
         name: v["name"].as_str().unwrap_or("").to_string(),
         protocol: if matches!(protocol.as_str(), "rtmp" | "rtmps" | "srt") { protocol } else { "rtmp".into() },
         url,
-        // No key set in the Core: given for each live.
-        key_live: !srt && !v["hasKey"].as_bool().unwrap_or(false),
+        key_live,
         encode: if v["format"].as_str().unwrap_or("").is_empty() { "copy".into() } else { "h264".into() },
         video_kbps: v["videoKbps"].as_u64().unwrap_or(0) as u32,
         audio_kbps: v["audioKbps"].as_u64().unwrap_or(0) as u32,
-        core: true,
         ..Destination::default()
     }
 }
 
-/// The state the Core gives of one of Restream's outputs (None: it has none by that id).
-fn core_status(id: &str) -> Result<Option<Value>, String> {
-    if let Some(dest) = id.strip_prefix("core:") {
-        let path = format!("/api/apps/{}/destinations", crate::core::encode(&crate::core::app_id()));
-        let list = crate::core::core().get(&path)?;
-        return Ok(list["destinations"].as_array().and_then(|a| a.iter().find(|o| o["id"].as_str() == Some(dest)).cloned()));
-    }
-    let app = crate::core::app_id();
-    let full = format!("{app}-{id}");
-    let list = crate::core::core().get(&format!(
-        "/api/streams/app/outputs?app={}",
-        crate::core::encode(&app)
-    ))?;
-    let all = list.get("outputs").cloned().unwrap_or(list);
-    Ok(all.as_array().and_then(|a| {
-        a.iter()
-            .find(|o| o["id"].as_str() == Some(full.as_str()))
-            .cloned()
-    }))
+/// What the Core says of a destination reserved for Restream (None: it no longer is).
+fn core_status(dest: &str) -> Result<Option<Value>, String> {
+    let path = format!("/api/apps/{}/destinations", crate::core::encode(&crate::core::app_id()));
+    let list = crate::core::core().get(&path)?;
+    Ok(list["destinations"].as_array().and_then(|a| a.iter().find(|o| o["id"].as_str() == Some(dest)).cloned()))
 }
 
-/// Removes one of Restream's outputs from the Core (a destination of the Core: stopped).
-fn core_remove(id: &str) {
+/// Stops a destination of the Core (given back: it waits for Restream to start it again).
+fn core_stop(dest: &str) {
     let app = crate::core::app_id();
-    if let Some(dest) = id.strip_prefix("core:") {
-        let path = format!("/api/apps/{}/destinations/{}/stop", crate::core::encode(&app), crate::core::encode(dest));
-        if let Err(e) = crate::core::core().post(&path, &json!({})) {
-            tracing::debug!("{e}");
-        }
-        return;
-    }
-    if let Err(e) = crate::core::core().delete(&format!(
-        "/api/streams/app/outputs/{}?app={}",
-        crate::core::encode(id),
-        crate::core::encode(&app)
-    )) {
+    let path = format!("/api/apps/{}/destinations/{}/stop", crate::core::encode(&app), crate::core::encode(dest));
+    if let Err(e) = crate::core::core().post(&path, &json!({})) {
         tracing::debug!("{e}");
     }
 }
@@ -411,17 +290,11 @@ struct Failed {
     at: i64,
 }
 
-fn path(data_dir: &Path) -> PathBuf {
-    data_dir.join("destinations.json")
-}
-
 fn lives_path(data_dir: &Path) -> PathBuf {
     data_dir.join("lives.json")
 }
 
 static LIVES: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 impl Streams {
     pub fn start(data_dir: &Path, recorders: Arc<Manager>, programs: Arc<crate::program::Programs>, events: Events) -> Arc<Streams> {
@@ -471,22 +344,14 @@ impl Streams {
     }
 
     pub fn list(&self) -> Vec<Destination> {
-        // The Core's destinations when the Core says them (set there, not here).
-        let mut all: Vec<Destination> = match core_destinations() {
-            Some(list) => list.iter().map(from_core).filter(|d| !d.id.is_empty()).collect(),
-            None => crate::paths::read_json(&path(&self.data_dir)).unwrap_or_default(),
-        };
+        // The Core's destinations reserved for Restream (set there, not here).
+        let mut all: Vec<Destination> = core_destinations().unwrap_or_default().iter().map(from_core).filter(|d| !d.id.is_empty()).collect();
         all.sort_by_key(|d| d.name.to_lowercase());
         all
     }
 
     pub(crate) fn get(&self, id: &str) -> Option<Destination> {
         self.list().into_iter().find(|d| d.id == id)
-    }
-
-    fn save(&self, all: &[Destination]) -> Result<(), String> {
-        // Their keys and passphrases: for the service alone.
-        crate::paths::write_json(&path(&self.data_dir), all, true).map_err(|e| e.to_string())
     }
 
     fn changed(&self) {
@@ -826,29 +691,11 @@ impl Streams {
             if runner.ended() {
                 continue;
             }
-            // The Core sends the programme (its MXL flow) to the destination: declared, then followed.
-            let (label, fps) = {
-                let st = rec.status.lock().unwrap();
-                let fps = st
-                    .media
-                    .as_ref()
-                    .map(|m| m.fps_num as f64 / m.fps_den.max(1) as f64);
-                (format!("{} → {}", rec.config().name, d.name), fps)
-            };
-            let (out, body, path) = if d.core {
-                // A destination of the Core: the programme sent there (its key given for this live, if any).
-                let app = crate::core::app_id();
-                (
-                    format!("core:{}", s.dest),
-                    json!({ "source": crate::engine::program_flow(&s.source), "key": if d.key_live { d.key.clone() } else { String::new() } }),
-                    format!("/api/apps/{}/destinations/{}/start", crate::core::encode(&app), crate::core::encode(&s.dest)),
-                )
-            } else {
-                let out = live_output(&s.dest);
-                let body = core_output(&d, &s.source, &label, fps);
-                let path = format!("/api/streams/app/outputs/{}", crate::core::encode(&out));
-                (out, body, path)
-            };
+            // The Core sends the programme (its MXL flow) to the destination: started, then followed.
+            let flow = crate::engine::program_flow(&s.source);
+            let app = crate::core::app_id();
+            let body = json!({ "source": flow, "key": if d.key_live { d.key.clone() } else { String::new() } });
+            let path = format!("/api/apps/{}/destinations/{}/start", crate::core::encode(&app), crate::core::encode(&s.dest));
             let declared =
                 tokio::task::spawn_blocking(move || crate::core::core().post(&path, &body))
                     .await
@@ -873,56 +720,57 @@ impl Streams {
                     st.message.clear();
                 }
             });
-            let stopped = self
-                .follow(&s, &d, &out, &mut stop, &runner, ever_live)
+            let ended = self
+                .follow(&s, &d, &flow, &mut stop, &runner, ever_live)
                 .await;
-            let o = out.clone();
-            let _ = tokio::task::spawn_blocking(move || core_remove(&o)).await;
-            if stopped {
-                break;
-            }
-            // Given up (the destination's server cut it too long): said, kept with the failed.
-            if !*stop.borrow() {
-                self.give_up(
-                    &s,
-                    &d,
-                    "the destination's server cut the link for 2 minutes: the live was stopped"
-                        .into(),
-                );
+            let dest = s.dest.clone();
+            let _ = tokio::task::spawn_blocking(move || core_stop(&dest)).await;
+            // Given up (the destination's server cut it too long, or it is no longer Restream's):
+            // said, kept with the failed.
+            if let Some(why) = ended {
+                if !*stop.borrow() {
+                    self.give_up(&s, &d, why);
+                }
             }
             break;
         }
         self.programs.release(&s.source, &runner);
     }
 
-    /// Follows the Core's output until the live is stopped (true) or given up (false: its
-    /// destination's server cut the link `DOWN_LIMIT` after it was live). The Core makes the link
-    /// again by itself; what it says is shown.
+    /// Follows the Core's destination until the live is stopped (None) or given up (why: its
+    /// server cut the link `DOWN_LIMIT` after it was live, or it is no longer reserved for
+    /// Restream). The Core makes the link again by itself; what it says is shown.
     async fn follow(
         &self,
         s: &Arc<Session>,
         d: &Destination,
-        out: &str,
+        flow: &str,
         stop: &mut watch::Receiver<bool>,
         runner: &crate::program::Runner,
         mut ever_live: bool,
-    ) -> bool {
+    ) -> Option<String> {
         let mut look = tokio::time::interval(Duration::from_secs(1));
         let mut missing = 0u32;
         loop {
             tokio::select! {
-                _ = stop.changed() => return true,
+                _ = stop.changed() => return None,
                 _ = look.tick() => {}
             }
             if *stop.borrow() {
-                return true;
+                return None;
             }
-            let o = out.to_string();
+            let o = s.dest.clone();
             let status = tokio::task::spawn_blocking(move || core_status(&o))
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()));
             let now = now_ms();
-            let (state, kbps, error) = match &status {
+            let (state, kbps, error, running) = match &status {
+                // NDI, SDI, ST 2110: no link to make; on air while the Core sends the programme.
+                Ok(Some(v)) if v["kind"].as_str().is_some_and(|k| k != "stream") => {
+                    missing = 0;
+                    let on = v["enabled"].as_bool().unwrap_or(false) && v["source"].as_str() == Some(flow);
+                    (if on { "running" } else { "starting" }.to_string(), 0.0, String::new(), on)
+                }
                 Ok(Some(v)) => {
                     let st = &v["status"];
                     // The destination's own state when the Core gives it, else the output's.
@@ -943,23 +791,24 @@ impl Streams {
                         .map(|e| hide(e, d))
                         .unwrap_or_default();
                     missing = 0;
-                    (state, kbps, error)
+                    let running = state == "running" && kbps > 0.0;
+                    (state, kbps, error, running)
                 }
                 Ok(None) => {
-                    // Gone from the Core (an admin removed it): declared again by the caller.
+                    // No longer reserved for Restream (changed in the Core, or removed there).
                     missing += 1;
                     if missing >= 3 {
-                        return false;
+                        return Some("the destination is no longer reserved for Restream".into());
                     }
-                    ("starting".to_string(), 0.0, String::new())
+                    ("starting".to_string(), 0.0, String::new(), false)
                 }
                 Err(e) => (
                     "error".to_string(),
                     0.0,
                     format!("the core does not answer: {e}"),
+                    false,
                 ),
             };
-            let running = state == "running" && kbps > 0.0;
             let first = self.set(s, |st| {
                 let first = running && st.live_since.is_none();
                 if running {
@@ -1010,7 +859,7 @@ impl Streams {
             if ever_live && !running && state == "error" {
                 let since = self.set(s, |st| *st.down_since.get_or_insert(now));
                 if now - since >= DOWN_LIMIT {
-                    return false;
+                    return Some("the destination's server cut the link for 2 minutes: the live was stopped".into());
                 }
             }
         }
@@ -1018,78 +867,6 @@ impl Streams {
 
     fn set<T>(&self, s: &Session, f: impl FnOnce(&mut Stats) -> T) -> T {
         f(&mut s.stats.lock().unwrap())
-    }
-
-    /// Tries a destination: black and silence sent by the Core with its key (SRT: the link and
-    /// its passphrase) until it takes them (15 s at most). Ok with how long it took, else why.
-    pub async fn test(&self, dest_id: &str, o: &Overrides) -> Result<Value, String> {
-        let dest = self.get(dest_id).ok_or("no such destination")?;
-        if dest.core {
-            return Err("this destination is tried in Strata Core (Destinations › Network streams)".into());
-        }
-        let mut o = o.clone();
-        if dest.key_live && o.key.trim().is_empty() && !dest.srt() {
-            o.key = "test".into(); // no key yet: the server is tried (it refuses the key)
-        }
-        let d = effective(&dest, &o)?;
-        let out = format!("test-{dest_id}").to_ascii_lowercase();
-        // Its own flow, which nobody writes: the Core sends black and silence.
-        let mut body = core_output(
-            &d,
-            &format!("test-{dest_id}"),
-            &format!("Test → {}", d.name),
-            None,
-        );
-        body["format"] = json!("720p25");
-        body["videoKbps"] = json!(1000);
-        let path = format!("/api/streams/app/outputs/{}", crate::core::encode(&out));
-        let started = std::time::Instant::now();
-        let r = tokio::task::spawn_blocking(move || -> Result<u64, String> {
-            crate::core::core().post(&path, &body)?;
-            let begun = std::time::Instant::now();
-            let mut last_error = String::new();
-            let result = loop {
-                std::thread::sleep(Duration::from_millis(500));
-                if let Ok(Some(v)) = core_status(&out) {
-                    let st = &v["status"];
-                    let dest = st["destinations"]
-                        .as_array()
-                        .and_then(|a| a.first())
-                        .cloned()
-                        .unwrap_or(Value::Null);
-                    let state = dest["state"]
-                        .as_str()
-                        .or(st["state"].as_str())
-                        .unwrap_or("");
-                    let kbps = dest["kbps"].as_f64().or(st["kbps"].as_f64()).unwrap_or(0.0);
-                    if state == "running" && kbps > 0.0 {
-                        break Ok(begun.elapsed().as_millis() as u64);
-                    }
-                    if let Some(e) = dest["error"].as_str().or(st["error"].as_str()) {
-                        last_error = e.to_string();
-                    }
-                }
-                if begun.elapsed() > Duration::from_secs(15) {
-                    break Err(if last_error.is_empty() {
-                        "no answer from the server (address or firewall)".to_string()
-                    } else {
-                        last_error
-                    });
-                }
-            };
-            core_remove(&out);
-            result
-        })
-        .await
-        .map_err(|e| e.to_string())?;
-        let _ = started;
-        match r {
-            Ok(ms) => {
-                let tried_key = !(dest.key_live && o.key == "test");
-                Ok(json!({"ok": true, "ms": ms, "keyChecked": tried_key || dest.srt()}))
-            }
-            Err(e) => Err(explain(&e, &hide(&e, &d))),
-        }
     }
 }
 
@@ -1146,9 +923,7 @@ struct StopSource {
 
 pub fn routes() -> Router<Shared> {
     Router::new()
-        .route("/api/destinations", get(list).post(create))
-        .route("/api/destinations/{id}", put(update).delete(remove))
-        .route("/api/destinations/{id}/test", post(test))
+        .route("/api/destinations", get(list))
         .route("/api/streams", get(streams).post(start))
         .route("/api/streams/{destination}", delete(stop))
         .route("/api/streams/stop", post(stop_source))
@@ -1157,89 +932,12 @@ pub fn routes() -> Router<Shared> {
 /// Admins: the destinations (their secrets masked). Operators: what the Streamer shows.
 async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
     require(me.can("stream.access"))?;
+    if core_destinations().is_none() {
+        return Err(bad("update Strata Core: it does not give the destinations reserved for Restream"));
+    }
     let all = s.streams.list();
     Ok(Json(Value::Array(all.iter().filter(|d| crate::groups::may_stream_to(&me, &d.id)).map(|d| if me.is_admin() { d.public() } else { d.for_operator() }).collect())))
 }
-
-/// The saved secrets are kept when the form sends them masked, for the same server only: sent
-/// elsewhere, they are given again.
-fn keep_secrets(d: &mut Destination, old: Option<&Destination>) -> Result<(), String> {
-    let same = old.is_some_and(|o| o.protocol == d.protocol && o.host().eq_ignore_ascii_case(&d.host()));
-    if d.key == MASKED {
-        if !same && old.is_some_and(|o| !o.key.is_empty()) {
-            return Err("give the key again for this server".into());
-        }
-        d.key = old.map(|o| o.key.clone()).unwrap_or_default();
-    }
-    if d.passphrase == MASKED {
-        if !same && old.is_some_and(|o| !o.passphrase.is_empty()) {
-            return Err("give the passphrase again for this server".into());
-        }
-        d.passphrase = old.map(|o| o.passphrase.clone()).unwrap_or_default();
-    }
-    if d.key_live {
-        d.key.clear();
-    }
-    d.name = d.name.trim().to_string();
-    d.url = d.url.trim().to_string();
-    d.key = d.key.trim().to_string();
-    Ok(())
-}
-
-async fn create(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut d): Json<Destination>) -> ApiResult<Json<Value>> {
-    require(me.is_admin())?;
-    if core_destinations().is_some() {
-        return Err(bad("the destinations are set in Strata Core (Destinations › Network streams)"));
-    }
-    let _one = WRITE.lock().unwrap();
-    keep_secrets(&mut d, None).map_err(bad)?;
-    d.validate().map_err(bad)?;
-    let mut all = s.streams.list();
-    d.id = crate::api::new_id();
-    all.push(d.clone());
-    s.streams.save(&all).map_err(bad)?;
-    tracing::info!("{} created the destination {}", me.username, d.name);
-    s.changed("destinations");
-    Ok(Json(d.public()))
-}
-
-async fn update(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>, Json(mut d): Json<Destination>) -> ApiResult<Json<Value>> {
-    require(me.is_admin())?;
-    if core_destinations().is_some() {
-        return Err(bad("the destinations are set in Strata Core (Destinations › Network streams)"));
-    }
-    let _one = WRITE.lock().unwrap();
-    let mut all = s.streams.list();
-    let i = all.iter().position(|x| x.id == id).ok_or_else(|| not_found("destination"))?;
-    keep_secrets(&mut d, Some(&all[i])).map_err(bad)?;
-    d.id = id;
-    d.validate().map_err(bad)?;
-    all[i] = d.clone();
-    s.streams.save(&all).map_err(bad)?;
-    s.changed("destinations");
-    Ok(Json(d.public()))
-}
-
-async fn remove(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
-    require(me.is_admin())?;
-    if core_destinations().is_some() {
-        return Err(bad("the destinations are set in Strata Core (Destinations › Network streams)"));
-    }
-    let _one = WRITE.lock().unwrap();
-    let mut all = s.streams.list();
-    let before = all.len();
-    all.retain(|d| d.id != id);
-    if all.len() == before {
-        return Err(not_found("destination"));
-    }
-    s.streams.end(&id);
-    s.streams.save(&all).map_err(bad)?;
-    s.changed("destinations");
-    Ok(Json(json!({"ok": true})))
-}
-
-/// Tests at the same time, at most (each one encodes a few seconds).
-static TESTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 /// May this account stream: at all, and to this destination (its groups say which).
 fn may_stream(me: &crate::auth::User, dest: &str) -> bool {
@@ -1249,12 +947,6 @@ fn may_stream(me: &crate::auth::User, dest: &str) -> bool {
 /// May this account stop this live: any, or its own.
 fn may_stop(me: &crate::auth::User, by: &str) -> bool {
     me.can("stream.run.all") || (me.can("stream.run.own") && by == me.id)
-}
-
-async fn test(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>, Json(o): Json<Overrides>) -> ApiResult<Json<Value>> {
-    require(may_stream(&me, &id))?;
-    let _one = TESTS.try_acquire().map_err(|_| bad("other tests are under way: again in a moment"))?;
-    s.streams.test(&id, &o).await.map(Json).map_err(bad)
 }
 
 async fn streams(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
@@ -1315,7 +1007,6 @@ mod tests {
         let mut s = dest("srt", "srt://regie.example.net:9000");
         s.passphrase = "secret pass&1".into();
         assert_eq!(target(&s), "srt://regie.example.net:9000");
-        assert!(dest("rtmp", "srt://x").validate().is_err());
     }
 
     #[test]
@@ -1323,57 +1014,21 @@ mod tests {
         let mut d = dest("rtmp", "rtmp://live.example.com/app");
         d.key_live = true;
         assert!(effective(&d, &Overrides::default()).is_err());
-        let e = effective(&d, &Overrides { key: " k1 ".into(), ..Default::default() }).unwrap();
+        let e = effective(&d, &Overrides { key: " k1 ".into() }).unwrap();
         assert_eq!(target(&e), "rtmp://live.example.com/app/k1");
-        // Not handed over: the address stays the admin's.
-        let e = effective(&d, &Overrides { key: "k".into(), url: "rtmp://other/app".into(), ..Default::default() }).unwrap();
-        assert_eq!(e.url, "rtmp://live.example.com/app");
-        // Handed over: another server never gets the saved key nor the passphrase.
-        let mut d = dest("rtmp", "rtmp://live.example.com/app");
-        d.key = "saved".into();
-        d.expose_url = true;
-        let e = effective(&d, &Overrides { url: "rtmp://other.example/app".into(), ..Default::default() }).unwrap();
-        assert_eq!(target(&e), "rtmp://other.example/app");
-        let e = effective(&d, &Overrides { url: "rtmp://LIVE.example.com/app2".into(), ..Default::default() }).unwrap();
-        assert_eq!(target(&e), "rtmp://LIVE.example.com/app2/saved");
-        let mut s = dest("srt", "srt://regie.example.net:9000");
-        s.passphrase = "p".into();
-        s.expose_url = true;
-        let e = effective(&s, &Overrides { url: "srt://other.example:9000".into(), ..Default::default() }).unwrap();
-        assert!(e.passphrase.is_empty());
+        // A key set in the Core: the live gives none.
+        let d = dest("rtmp", "rtmp://live.example.com/app");
+        assert!(effective(&d, &Overrides::default()).unwrap().key.is_empty());
     }
 
     #[test]
-    fn encodings() {
-        let mut d = dest("rtmp", "rtmp://live.example.com/app");
-        d.key = "k".into();
-        let o = core_output(&d, "rec1", "Plateau → YouTube", Some(25.0));
-        assert_eq!(o["source"], crate::engine::program_flow("rec1"));
-        assert_eq!(
-            (o["url"].as_str(), o["key"].as_str(), o["format"].as_str()),
-            (Some("rtmp://live.example.com/app"), Some("k"), Some(""))
-        );
-        d.encode = "h264".into();
-        d.height = 720;
-        d.video_kbps = 4000;
-        let o = core_output(&d, "rec1", "x", Some(30000.0 / 1001.0));
-        assert_eq!(
-            (o["format"].as_str(), o["videoKbps"].as_u64()),
-            (Some("720p29.97"), Some(4000))
-        );
-        // SRT: its latency and passphrase as the Core's options, no key.
-        let mut s = dest("srt", "srt://h:1");
-        s.passphrase = "secret pass&1".into();
-        let o = core_output(&s, "rec1", "x", None);
-        assert_eq!(
-            (
-                o["opts"]["srtMode"].as_str(),
-                o["opts"]["srtPassphrase"].as_str(),
-                o["key"].as_str()
-            ),
-            (Some("caller"), Some("secret pass&1"), Some(""))
-        );
-        assert_eq!(live_output("AB12"), "live-ab12");
+    fn from_the_core() {
+        let d = from_core(&json!({ "id": "o1", "name": "YouTube", "kind": "stream", "url": "rtmp://a.example.com/live2", "hasKey": false, "format": "720p50", "videoKbps": 4000 }));
+        assert_eq!((d.protocol.as_str(), d.key_live, d.encode.as_str(), d.host()), ("rtmp", true, "h264", "a.example.com".to_string()));
+        let d = from_core(&json!({ "id": "ndi:a", "name": "Régie", "kind": "ndi", "url": "NDI · Régie" }));
+        assert_eq!((d.protocol.as_str(), d.key_live), ("ndi", false));
+        let d = from_core(&json!({ "id": "o2", "name": "Retour", "kind": "stream", "url": "udp://239.1.1.1:5000", "hasKey": false }));
+        assert!(!d.key_live);
     }
 
     #[test]

@@ -14,6 +14,7 @@ command = "bin/strata-restream"
 
 [outputs]
 name = "Destinations"
+kinds = ["stream", "ndi", "sdi", "2110"]
 
 [mos]
 kind = "stream"

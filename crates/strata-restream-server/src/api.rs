@@ -172,7 +172,6 @@ mod tests {
             ),
             ("DELETE", "/api/streams/d", ""),
             ("POST", "/api/streams/stop", r#"{"source":"x"}"#),
-            ("POST", "/api/destinations/d/test", "{}"),
             (
                 "POST",
                 "/api/pages/x/go",

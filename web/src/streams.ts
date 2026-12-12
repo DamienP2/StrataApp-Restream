@@ -1,5 +1,5 @@
 /*
- * Streaming: the destinations (Système › Destinations) and the lives under way (Streamer),
+ * Streaming: the destinations (reserved for Restream in Strata Core) and the lives under way,
  * as the server gives them; asked again when they change, and every second for the bitrates.
  */
 import { useEffect, useState } from 'react';
@@ -52,32 +52,24 @@ export interface StreamInfo {
   stopAt?: number | null;
 }
 
-export const MASKED = '••••••••';
-
-export const blankDestination = (): Destination => ({
-  id: '',
-  name: '',
-  protocol: 'rtmps',
-  url: '',
-  host: '',
-  key: '',
-  keyLive: false,
-  latency: 500,
-  passphrase: '',
-  encode: 'copy',
-  height: 0,
-  videoKbps: 6000,
-  audioKbps: 160,
-  exposeUrl: false,
-  exposeBitrate: false,
-});
-
-export function useDestinations(): [Destination[] | null, () => void] {
+/** The destinations Strata Core reserves for Restream; and why there are none, when it says. */
+export function useDestinations(): [Destination[] | null, () => void, string] {
   const [list, setList] = useState<Destination[] | null>(null);
-  const load = () => void api<Destination[]>('GET', '/api/destinations').then(setList, () => setList([]));
+  const [error, setError] = useState('');
+  const load = () =>
+    void api<Destination[]>('GET', '/api/destinations').then(
+      (l) => {
+        setList(l);
+        setError('');
+      },
+      (e) => {
+        setList([]);
+        setError((e as Error).message);
+      },
+    );
   useEffect(load, []);
   useChanged('destinations', load);
-  return [list, load];
+  return [list, load, error];
 }
 
 /** The lives under way, every `ms` (and at once when one starts or stops). */

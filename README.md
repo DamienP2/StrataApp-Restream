@@ -1,7 +1,7 @@
 # Strata Restream
 
 Une appli de **Strata Core** : une source du cockpit diffusée en direct vers des destinations
-(RTMP, RTMPS, SRT), avec son programme (image, incrustation, habillage, son mixé). C'est le
+du Core (RTMP, RTMPS, SRT, NDI, SDI, ST 2110), avec son programme (image, incrustation, habillage, son mixé). C'est le
 Streamer de Strata LiveCut, sorti en appli à part.
 
 ## Ce que fait Restream
@@ -12,9 +12,11 @@ Streamer de Strata LiveCut, sorti en appli à part.
 - **Programme** : l'image (fondu, coupe), une incrustation, des habillages, le mixage des pistes
   son, l'écoute au casque. *Vidéo* et *Son*, dans la barre du haut, montrent ou masquent l'image
   (avec le mélangeur) et le son (gardé pour chaque personne).
-- **Directs** : chaque direct vers une destination est une sortie réseau du Core, ouverte au départ
-  et retirée à l'arrêt ; le Core l'encode et l'envoie, et réessaie seul quand le lien tombe. Les
-  directs en cours repartent d'eux-mêmes après un redémarrage.
+- **Directs** : les destinations sont celles que le Core réserve à Restream (dans le Core, la
+  fenêtre de chaque destination : « Alimentée par : Restream ») ; Restream n'en crée ni n'en
+  retire. Un direct lance la destination avec le programme et l'arrête à la fin ; le Core l'encode
+  et l'envoie, et réessaie seul quand le lien tombe. Les directs en cours repartent d'eux-mêmes
+  après un redémarrage.
 - **Control Room** : les destinations, chacune avec la source qu'elle envoie, et la journée (ou la
   semaine) de leurs diffusions : ce qu'elles ont envoyé (8 jours gardés), ce qu'elles envoient, ce
   qui est programmé. Une diffusion se programme sur une destination avec une source, une fois ou
@@ -23,14 +25,14 @@ Streamer de Strata LiveCut, sorti en appli à part.
 
 ## Réglages
 
-*Réglages* (administrateurs) : les destinations (adresse, clé, encodage, ce que l'opérateur peut
-changer), ce que chaque groupe du Core peut faire (accès, mélangeur, lancer ses directs ou ceux des
-autres, programmer ses diffusions ou celles des autres) et le délai du direct affiché.
+*Réglages* (administrateurs) : ce que chaque groupe du Core peut faire (accès, mélangeur, lancer ses
+directs ou ceux des autres, programmer ses diffusions ou celles des autres) et le délai du direct
+affiché.
 
 ## Ce que fait le Core
 
-Les comptes et les groupes, la connexion, les sources (Sources du cockpit), l'envoi des directs
-(sorties réseau), la santé et les alertes, les mises à jour.
+Les comptes et les groupes, la connexion, les sources (Sources du cockpit), les destinations et
+l'envoi des directs, la santé et les alertes, les mises à jour.
 
 ## L'appli dans le Core
 
