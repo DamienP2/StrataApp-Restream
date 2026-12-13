@@ -53,3 +53,110 @@ name = "Programmer les diffusions des autres"
 
 [scopes]
 app_sources = true
+
+# API, montrée par le Core (Réglages › Restream › API). Pas de [control] : Restream n'écoute ni OSC
+# ni TCP. Ses chemins passent par le Core avec une session (jeton Bearer du Core).
+[api]
+http = "/api"
+events = "/ws"
+
+[[api.commands]]
+id = "recording"
+group = "Enregistrement"
+name = "Enregistrement"
+description = "continuous : REC ; slots : retour au programme ; off : tout arrêter."
+http = "POST /recorders/{source}/recording"
+body = '{"mode": "{mode}"}'
+params = [
+  { id = "source", name = "Source", description = "id de la source", example = "tf1" },
+  { id = "mode", name = "Mode", description = "continuous, slots ou off", example = "continuous" },
+]
+
+[[api.commands]]
+id = "take"
+group = "Programme"
+name = "Image"
+description = "Passe l'image à l'antenne (true) ou revient à la source (false)."
+http = "POST /program/{source}/take"
+body = '{"image": {image}}'
+params = [
+  { id = "source", name = "Source", description = "id de la source", example = "tf1" },
+  { id = "image", name = "Image", type = "bool", example = "true" },
+]
+
+[[api.commands]]
+id = "live-start"
+group = "Live"
+name = "Lancer"
+description = "Envoie une source vers une destination."
+http = "POST /streams"
+body = '{"destination": "{destination}", "source": "{source}"}'
+params = [
+  { id = "destination", name = "Destination", description = "id de la destination", example = "youtube-1" },
+  { id = "source", name = "Source", description = "id de la source", example = "tf1" },
+]
+
+[[api.commands]]
+id = "live-stop"
+group = "Live"
+name = "Arrêter"
+description = "Arrête le live d'une destination."
+http = "DELETE /streams/{destination}"
+response = '{"ok": true}'
+params = [{ id = "destination", name = "Destination", description = "id de la destination", example = "youtube-1" }]
+
+[[api.commands]]
+id = "live-stop-source"
+group = "Live"
+name = "Tout arrêter"
+description = "Arrête les lives d'une source."
+http = "POST /streams/stop"
+body = '{"source": "{source}"}'
+response = '{"ok": true}'
+params = [{ id = "source", name = "Source", description = "id de la source", example = "tf1" }]
+
+[[api.commands]]
+id = "page-go"
+group = "Page web"
+name = "Ouvrir"
+description = "Ouvre une adresse dans une source page web."
+http = "POST /pages/{source}/go"
+body = '{"url": "{url}"}'
+params = [
+  { id = "source", name = "Source", description = "id de la source page web", example = "web-1" },
+  { id = "url", name = "Adresse", example = "https://example.org" },
+]
+
+[[api.commands]]
+id = "page-nav"
+group = "Page web"
+name = "Naviguer"
+description = "Page précédente, suivante, recharger ou arrêter."
+http = "POST /pages/{source}/nav"
+body = '{"action": "{action}"}'
+params = [
+  { id = "source", name = "Source", description = "id de la source page web", example = "web-1" },
+  { id = "action", name = "Action", description = "back, forward, reload ou stop", example = "reload" },
+]
+
+[[api.commands]]
+id = "recorders"
+group = "État"
+name = "Sources"
+description = "Les sources et leur enregistrement."
+http = "GET /recorders"
+
+[[api.commands]]
+id = "streams"
+group = "État"
+name = "Lives"
+description = "Les lives en cours."
+http = "GET /streams"
+
+[[api.commands]]
+id = "program"
+group = "État"
+name = "Programme"
+description = "Le programme d'une source : image, incrustation, à l'antenne."
+http = "GET /program/{source}"
+params = [{ id = "source", name = "Source", description = "id de la source", example = "tf1" }]
