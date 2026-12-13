@@ -12,9 +12,9 @@ Streamer de Strata LiveCut, sorti en appli à part.
 - **Programme** : l'image (fondu, coupe), une incrustation, des habillages, le mixage des pistes
   son, l'écoute au casque. *Vidéo* et *Son*, dans la barre du haut, montrent ou masquent l'image
   (avec le mélangeur) et le son (gardé pour chaque personne).
-- **Directs** : les destinations sont celles que le Core réserve à Restream (dans le Core, la
-  fenêtre de chaque destination : « Alimentée par : Restream ») ; Restream n'en crée ni n'en
-  retire. Un direct lance la destination avec le programme et l'arrête à la fin ; le Core l'encode
+- **Directs** : les destinations sont celles que le Core réserve à Restream (*Réglages › Restream
+  › Sorties*, ou *Flux › Sorties*), sans canal : chaque direct choisit la sienne ; Restream n'en
+  crée ni n'en retire. Un direct lance la destination avec le programme et l'arrête à la fin ; le Core l'encode
   et l'envoie, et réessaie seul quand le lien tombe. Les directs en cours repartent d'eux-mêmes
   après un redémarrage.
 - **Control Room** : les destinations, chacune avec la source qu'elle envoie, et la journée (ou la
