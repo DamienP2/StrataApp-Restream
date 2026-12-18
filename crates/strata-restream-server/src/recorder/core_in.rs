@@ -7,11 +7,16 @@
 //! sound (32-bit float, 48 kHz) — and encoded here as a card's input was: the pictures and the
 //! sound go to an FFmpeg, whose MPEG-TS the recorder reads.
 //!
-//! The pictures are read one by one, in order, a few behind the Core's writer, each with the sound
-//! of its own instant (the Core puts a picture's sound at the instant of its grain): the encoder
-//! counts time in pictures and samples, so the sound stays on its picture whatever happens. A
-//! picture lost (the reader late) is the one before, repeated, with its own sound; a source that
-//! stops writing is its last picture, silent, then given up after 10 s (the recorder starts again).
+//! The pictures are read one by one, in order, two behind the Core's writer, each with the sound
+//! of its own instant (the Core puts a picture's sound at the instant of its grain). A picture is
+//! copied as soon as it is two behind (while MXL surely still has it), then its sound is waited
+//! for when it comes after it (a few pictures at most, never so long that the next picture would
+//! be gone from MXL): the encoder counts time in pictures and samples, so the sound stays on its
+//! picture whatever happens, and the recording's time is the source's (nothing skipped, nothing
+//! counted twice). A picture lost (the reader late) is the one before, repeated, with its own
+//! sound; a source that stops writing is its last picture, silent, at the pace of MXL's clock,
+//! then given up after 10 s (the recorder starts again). What goes wrong is counted
+//! (`crate::pace::Capture`: the recorder's state gives it).
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -24,12 +29,34 @@ use std::{
 use strata_mxl::{AudioReader, Mxl, Uuid, Video, VideoReader};
 
 use super::RecorderConfig;
-use crate::core::{core, flow_of, mxl, Source};
+use crate::{
+    core::{core, flow_of, mxl, Source},
+    pace::Capture,
+};
 
 pub const DEFAULT_BITRATE: f64 = 25.0;
 pub const BITRATES: std::ops::RangeInclusive<f64> = 5.0..=200.0;
 /// Pictures behind the Core's writer: never one not yet written (its sound is put just after it).
-const LAG_FRAMES: u64 = 3;
+/// Two behind: MXL keeps 500 ms of each flow (11 pictures at 25 a second; 4 in a flow made with
+/// MXL's own 200 ms), the reading is well inside.
+const LAG_FRAMES: u64 = 2;
+/// A picture's sound is waited for this many more pictures at most (a sound that comes in
+/// packets, a ST 2110 sound flow a little behind its picture).
+const SOUND_WAIT: u64 = 4;
+
+/// How many more pictures the reading may fall behind the writer while a picture (already
+/// copied) waits for its sound: [`SOUND_WAIT`], less when the flow keeps few pictures. The next
+/// picture is read when this one has gone: `LAG_FRAMES + wait - 1` behind the writer, and a
+/// picture is there up to `kept - 1` behind (`kept`: `VideoReader::ring_frames`); one more is
+/// left as a margin. With 500 ms of history every format has the whole wait (10 pictures kept at
+/// the least, 23.976 a second); a flow of 200 ms at 25 or 30 a second (4 kept) has none.
+/// `kept` 0: not known, the whole wait.
+fn sound_wait(kept: u64) -> u64 {
+    if kept == 0 {
+        return SOUND_WAIT;
+    }
+    kept.saturating_sub(LAG_FRAMES + 2).min(SOUND_WAIT)
+}
 /// Sound channels recorded at most (by stereo pairs).
 const MAX_CHANNELS: usize = 16;
 
@@ -128,12 +155,13 @@ fn open_writer(path: &Path, stop: &AtomicBool) -> Option<std::fs::File> {
 }
 
 /// A thread writing what it receives into a named pipe (until the channel closes or the pipe
-/// breaks: the encoder stopped).
+/// breaks: the encoder stopped). `waiting`: what waits for it, counted down as it is written.
 fn writer(
     path: PathBuf,
-    rx: std::sync::mpsc::Receiver<Vec<u8>>,
+    rx: std::sync::mpsc::Receiver<Arc<Vec<u8>>>,
     stop: Arc<AtomicBool>,
     broken: Arc<AtomicBool>,
+    waiting: Option<Arc<Capture>>,
 ) {
     std::thread::spawn(move || {
         use std::io::Write;
@@ -142,9 +170,15 @@ fn writer(
             return;
         };
         for buf in rx {
-            if f.write_all(&buf).is_err() {
+            if f.write_all(buf.as_slice()).is_err() {
                 broken.store(true, Ordering::Relaxed);
                 return;
+            }
+            if let Some(c) = &waiting {
+                // Never under zero (the count starts again with each capture).
+                if c.queue.load(Ordering::Relaxed) > 0 {
+                    c.queue.fetch_sub(1, Ordering::Relaxed);
+                }
             }
         }
     });
@@ -231,6 +265,16 @@ pub fn open(c: &RecorderConfig) -> Result<Recording, String> {
         }
         std::thread::sleep(Duration::from_millis(200));
     };
+    // Its sound comes a moment after its picture (the Core creates it at the first sound
+    // received): waited for, a few seconds at most, else the recording would start silent and
+    // start again as soon as the sound is there.
+    let sound_wait = Instant::now();
+    while !aids.is_empty()
+        && !aids.iter().any(|id| mxl.is_active(*id))
+        && sound_wait.elapsed() < Duration::from_secs(4)
+    {
+        std::thread::sleep(Duration::from_millis(100));
+    }
     let areaders: Vec<Option<AudioReader>> = aids
         .iter()
         .map(|id| {
@@ -388,13 +432,18 @@ fn keep_asking(key: String, stop: Arc<AtomicBool>) {
 }
 
 /// Moves the source's pictures and sound into the encoder's pipes until `stop`, the encoder
-/// stops, the source is gone or its format changes.
-pub fn pump(mut r: Recording, video: PathBuf, audio: PathBuf, stop: Arc<AtomicBool>) -> End {
+/// stops, the source is gone or its format changes. What goes wrong is counted in `counts`.
+pub fn pump(mut r: Recording, video: PathBuf, audio: PathBuf, stop: Arc<AtomicBool>, counts: Arc<Capture>) -> End {
+    // It waits for each grain and copies it: a pacing thread.
+    crate::rt::realtime();
+    counts.queue.store(0, Ordering::Relaxed);
     let broken = Arc::new(AtomicBool::new(false));
-    let (vtx, vrx) = std::sync::mpsc::sync_channel::<Vec<u8>>(8);
-    let (atx, arx) = std::sync::mpsc::sync_channel::<Vec<u8>>(250);
-    writer(video, vrx, stop.clone(), broken.clone());
-    writer(audio, arx, stop.clone(), broken.clone());
+    // A second of pictures and of sound ahead of the encoder: a moment of load is absorbed,
+    // nothing is dropped.
+    let (vtx, vrx) = std::sync::mpsc::sync_channel::<Arc<Vec<u8>>>(25);
+    let (atx, arx) = std::sync::mpsc::sync_channel::<Arc<Vec<u8>>>(250);
+    writer(video, vrx, stop.clone(), broken.clone(), Some(counts.clone()));
+    writer(audio, arx, stop.clone(), broken.clone(), None);
     let asked = Arc::new(AtomicBool::new(false));
     if r.source.on_demand {
         keep_asking(r.source.key.clone(), asked.clone());
@@ -403,46 +452,45 @@ pub fn pump(mut r: Recording, video: PathBuf, audio: PathBuf, stop: Arc<AtomicBo
     let v = r.video;
     let per: u64 = if v.interlaced { 2 } else { 1 };
     let (gn, gd) = r.vreader.grain_rate();
-    let frame = Duration::from_secs_f64(per as f64 * gd as f64 / gn.max(1) as f64);
+    let second = (gn / gd.max(1)).max(1);
     // The instant of a grain, in samples at 48 kHz (where the Core put its sound).
     let at = |g: u64| (g as u128 * 48_000 * gd as u128 / gn.max(1) as u128) as u64;
     let ch = r.channels;
-    let mut picture = black(&v);
-    let mut buf = Vec::new();
+    // The picture sent last (shared with the writer: no copy of 5 MB a picture), and a few
+    // buffers read into in turn.
+    let mut picture = Arc::new(black(&v));
+    let mut pool: Vec<Arc<Vec<u8>>> = Vec::new();
     let mut pcm = Vec::new();
     let mut next: Option<u64> = None;
-    let mut last_new = Instant::now();
-    // While the source writes nothing: its last picture, silent, on our clock.
-    let mut held_at: Option<Instant> = None;
-    let mut held_samples = 0u64;
+    // The grain whose picture was copied (its sound may still be waited for).
+    let mut taken: Option<u64> = None;
+    let wait = sound_wait(r.vreader.ring_frames());
+    let mut last_written = Instant::now();
+    let mut last_head: Option<u64> = None;
+    // The writer stopped: when the next held picture is due (our clock). No absolute time: MXL's
+    // indexes and the system's TAI time may differ (37 leap seconds counted on one side only).
+    let mut next_held: Option<Instant> = None;
+    let frame = Duration::from_secs_f64(per as f64 * gd as f64 / gn.max(1) as f64);
     let mut checked = Instant::now();
-    let (mut repeated, mut resynced) = (0u64, 0u64);
-    // Pictures the encoder could not take in time: the next ones go in their place as many times,
-    // so that the pictures stay as long as the sound. The sound always goes (the encoder reads its
-    // two inputs in turn: it needs it to start, and it keeps the time).
-    let mut owed = 0u64;
-    let mut late = 0u64;
-    let begun = Instant::now();
-    // A picture and its sound to the encoder; false: it stopped.
-    let give = |picture: &Vec<u8>, sound: Vec<u8>, owed: &mut u64, late: &mut u64| -> bool {
-        match vtx.try_send(picture.clone()) {
-            Ok(()) => {
-                while *owed > 0 && vtx.try_send(picture.clone()).is_ok() {
-                    *owed -= 1;
-                }
-            }
-            Err(std::sync::mpsc::TrySendError::Full(_)) => {
-                *owed += 1;
-                if begun.elapsed() > Duration::from_secs(5) {
-                    *late += 1;
-                }
-            }
-            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => return false,
-        }
-        atx.send(sound).is_ok()
-    };
+    let (mut repeated, mut silent, mut resynced) = (0u64, 0u64, 0u64);
     let mut last_report = Instant::now();
     let failed = || End::Failed("the encoder stopped".into());
+    // To a writer, waiting for room (nothing is dropped: a picture and its sound go together).
+    let send = |tx: &std::sync::mpsc::SyncSender<Arc<Vec<u8>>>, mut item: Arc<Vec<u8>>| -> bool {
+        loop {
+            match tx.try_send(item) {
+                Ok(()) => return true,
+                Err(std::sync::mpsc::TrySendError::Disconnected(_)) => return false,
+                Err(std::sync::mpsc::TrySendError::Full(back)) => {
+                    if stop.load(Ordering::Relaxed) || broken.load(Ordering::Relaxed) {
+                        return false;
+                    }
+                    item = back;
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+        }
+    };
     loop {
         if stop.load(Ordering::Relaxed) {
             return End::Stopped;
@@ -466,7 +514,6 @@ pub fn pump(mut r: Recording, video: PathBuf, audio: PathBuf, stop: Arc<AtomicBo
                     }
                     if let Ok(nr) = r.mxl.video_reader(r.vid) {
                         r.vreader = nr;
-                        next = None;
                     }
                 }
             }
@@ -485,92 +532,150 @@ pub fn pump(mut r: Recording, video: PathBuf, audio: PathBuf, stop: Arc<AtomicBo
                 // Sound after all: the recording starts again with it.
                 return End::FormatChanged(r.format());
             }
-        }
-        let head = r.vreader.head();
-        if let Some(h) = head {
-            let lead = |h: u64| h.saturating_sub(per * LAG_FRAMES) / per * per;
-            match next {
-                // Too far behind (the encoder was slow) or ahead of the writer (the source started
-                // again): set on the writer again.
-                Some(g) if g + per * 4 * LAG_FRAMES < h || g > h + per * 2 * LAG_FRAMES => {
-                    next = Some(lead(h));
-                    resynced += 1;
+            if last_report.elapsed() > Duration::from_secs(60) {
+                last_report = Instant::now();
+                if repeated + silent + resynced > 0 {
+                    tracing::warn!(
+                        "core {}: the last minute, {repeated} picture(s) gone before they were read (the one before repeated), {silent} without their sound in time (silence), {resynced} jump(s) back onto the Core's writer",
+                        r.source.label
+                    );
                 }
-                None => next = Some(lead(h)),
-                _ => {}
+                (repeated, silent, resynced) = (0, 0, 0);
             }
         }
-        let mut sent = false;
-        if let (Some(g), Some(h)) = (next, head) {
-            let got = r.vreader.grain_into(g, &mut buf);
-            if got || h >= g + 2 * per {
-                if got {
-                    std::mem::swap(&mut picture, &mut buf);
-                    last_new = Instant::now();
-                    held_at = None;
-                } else {
-                    // Lost (gone from MXL before it was read): the one before, with its own sound.
-                    repeated += 1;
-                }
-                // Its sound: every flow side by side, from its instant to the next picture's.
-                let (a0, a1) = (at(g), at(g + per));
-                let n = (a1 - a0) as usize;
-                let mut frame_pcm = vec![0f32; n * ch];
-                let mut base = 0;
-                for a in r.areaders.iter().flatten() {
-                    if base >= ch {
-                        break;
-                    }
-                    let take = a.channels.min(ch - base);
-                    if a.read_at(a0, n, &mut pcm) {
-                        for k in 0..n {
-                            frame_pcm[k * ch + base..k * ch + base + take]
-                                .copy_from_slice(&pcm[k * a.channels..k * a.channels + take]);
-                        }
-                    }
-                    base += a.channels;
-                }
-                let bytes: Vec<u8> = frame_pcm.iter().flat_map(|x| x.to_le_bytes()).collect();
-                if !give(&picture, bytes, &mut owed, &mut late) {
-                    return failed();
-                }
-                next = Some(g + per);
-                sent = true;
-            }
+        let count = |c: &std::sync::atomic::AtomicU64| {
+            c.fetch_add(1, Ordering::Relaxed);
+        };
+        let Some(head) = r.vreader.head() else {
+            std::thread::sleep(Duration::from_millis(2));
+            continue;
+        };
+        if last_head != Some(head) {
+            last_head = Some(head);
+            last_written = Instant::now();
         }
-        if sent {
+        // The recording's time is the source's: one picture and its sound per grain, grain
+        // after grain, at the pace of the Core's writer. Set on the writer only at the start or
+        // on a real break (more than a second away: the source started again elsewhere).
+        let lead = |h: u64| h.saturating_sub(per * LAG_FRAMES) / per * per;
+        // The writer writes (its head moves), or it stopped (the source is cut) for more than
+        // three pictures.
+        let alive = last_written.elapsed() < frame * (LAG_FRAMES as u32 + 3);
+        let g = match next {
+            Some(g) if g + second < head || (alive && g > head + second) => {
+                resynced += 1;
+                counts.fault(&counts.resynced);
+                lead(head)
+            }
+            Some(g) => g,
+            None => lead(head),
+        };
+        next = Some(g);
+        // The grain and the next ones written (its sound is put just after it); or the writer
+        // stopped: the last picture goes on, silent, one a picture's time on our clock, so that
+        // no time is lost or counted twice.
+        let written = head >= g + per * LAG_FRAMES;
+        let stalled = if written || alive {
+            next_held = None;
+            false
+        } else {
+            let due = *next_held.get_or_insert_with(Instant::now);
+            if Instant::now() >= due {
+                next_held = Some(due + frame);
+                true
+            } else {
+                false
+            }
+        };
+        if !written && !stalled {
+            if last_written.elapsed() > Duration::from_secs(10) {
+                return End::Failed("the source sends no more pictures".into());
+            }
+            std::thread::sleep(Duration::from_millis(1));
             continue;
         }
-        // Nothing new: past three pictures, the last one goes on, silent, on our clock.
-        let quiet = last_new.elapsed();
-        if quiet > Duration::from_secs(10) {
+        if stalled && last_written.elapsed() > Duration::from_secs(10) {
             return End::Failed("the source sends no more pictures".into());
         }
-        if quiet > frame * 3 {
-            let t0 = *held_at.get_or_insert_with(Instant::now);
-            let due = (t0.elapsed().as_secs_f64() / frame.as_secs_f64()) as u64;
-            if held_samples < due {
-                held_samples += 1;
-                let n = (at(per) as usize).max(1);
-                if !give(&picture, vec![0u8; n * ch * 4], &mut owed, &mut late) {
-                    return failed();
+        // Its picture first, while MXL surely has it (two behind the writer), into a free buffer
+        // (none left while the encoder holds them all: one more, up to the channel's size and
+        // the two being read and held).
+        if written && taken != Some(g) {
+            taken = Some(g);
+            if !pool.iter().any(|b| Arc::strong_count(b) == 1) && pool.len() < 28 {
+                pool.push(Arc::new(Vec::new()));
+            }
+            let got = match pool.iter_mut().find(|b| Arc::strong_count(b) == 1) {
+                Some(b) => {
+                    let buf = Arc::get_mut(b).expect("only owner");
+                    if r.vreader.grain_into(g, buf) {
+                        picture = b.clone();
+                        true
+                    } else {
+                        false
+                    }
                 }
-                continue;
+                None => false,
+            };
+            if !got {
+                // Gone from MXL before it was read (or never written: a hole of the writer): the
+                // one before, with this instant's sound.
+                repeated += 1;
+                counts.fault(&counts.repeated);
             }
-        } else {
-            held_samples = 0;
         }
-        if last_report.elapsed() > Duration::from_secs(60) {
-            last_report = Instant::now();
-            if repeated + resynced + late > 0 {
-                tracing::warn!(
-                    "core {}: the last minute, {repeated} picture(s) lost before they were read (repeated), {late} the encoder could not take in time (repeated; the server is short of processor), {resynced} time(s) set on the Core's writer again",
-                    r.source.label
-                );
+        let (a0, a1) = (at(g), at(g + per));
+        // Then its sound: waited for (a sound that comes in packets, or after its picture)
+        // rather than replaced by silence, as long as the next picture is not at risk.
+        let behind = r
+            .areaders
+            .iter()
+            .flatten()
+            .filter_map(|a| a.written())
+            .min()
+            .is_some_and(|w| w + 1 < a1);
+        if written && behind && head < g + per * (LAG_FRAMES + wait) {
+            std::thread::sleep(Duration::from_millis(1));
+            continue;
+        }
+        // Every sound flow side by side, from the grain's instant to the next one's.
+        let n = (a1 - a0) as usize;
+        let mut frame_pcm = vec![0f32; n * ch];
+        let mut base = 0;
+        let mut missing = false;
+        for a in r.areaders.iter().flatten() {
+            if base >= ch {
+                break;
             }
-            (repeated, resynced, late) = (0, 0, 0);
+            let take = a.channels.min(ch - base);
+            if written && a.read_at(a0, n, &mut pcm) {
+                for k in 0..n {
+                    frame_pcm[k * ch + base..k * ch + base + take]
+                        .copy_from_slice(&pcm[k * a.channels..k * a.channels + take]);
+                }
+            } else {
+                missing = true;
+            }
+            base += a.channels;
         }
-        std::thread::sleep(Duration::from_millis(2));
+        if written && missing {
+            silent += 1;
+            counts.fault(&counts.silent);
+        }
+        let mut bytes = Vec::with_capacity(n * ch * 4);
+        for x in &frame_pcm {
+            bytes.extend_from_slice(&x.to_le_bytes());
+        }
+        count(&counts.pictures);
+        count(&counts.queue);
+        if !send(&vtx, picture.clone()) || !send(&atx, Arc::new(bytes)) {
+            return if stop.load(Ordering::Relaxed) {
+                End::Stopped
+            } else {
+                failed()
+            };
+        }
+        next = Some(g + per);
     }
 }
 
@@ -697,6 +802,32 @@ fn jpeg(rgb: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sound_is_waited_for_within_what_mxl_keeps() {
+        // What a flow keeps, in pictures (`VideoReader::ring_frames`): its history times its
+        // rate in grains, less the one the writer holds; half of it in pictures when interlaced.
+        let kept = |ms: u64, num: u64, den: u64, interlaced: bool| {
+            let grains = ms * 1_000_000 * num / (1_000_000_000 * den);
+            (grains - 1) / (1 + interlaced as u64)
+        };
+        // 500 ms (the Core's history): every format has the whole wait, and the picture read
+        // after it (LAG + wait - 1 behind the writer) is still there, with one to spare.
+        for (num, den, i) in [(25, 1, false), (50, 1, true), (50, 1, false), (30000, 1001, false), (60000, 1001, true), (60000, 1001, false), (24000, 1001, false)] {
+            let k = kept(500, num, den, i);
+            assert_eq!(sound_wait(k), SOUND_WAIT, "{num}/{den} {i}");
+            assert!(LAG_FRAMES + sound_wait(k) < k - 1, "{num}/{den} {i}: {k} kept");
+        }
+        // A flow of 200 ms (made by an older Core): 4 pictures kept at 25p and in 1080i50; no
+        // wait there, rather than a picture lost; 1080p50 keeps 9: the whole wait.
+        assert_eq!((kept(200, 25, 1, false), sound_wait(kept(200, 25, 1, false))), (4, 0));
+        assert_eq!(sound_wait(kept(200, 50, 1, true)), 0);
+        assert_eq!(sound_wait(kept(200, 50, 1, false)), SOUND_WAIT);
+        // In between, what is left.
+        assert_eq!((sound_wait(5), sound_wait(6), sound_wait(7), sound_wait(8)), (1, 2, 3, 4));
+        // Not known: as with the Core's history.
+        assert_eq!(sound_wait(0), SOUND_WAIT);
+    }
 
     #[test]
     fn formats() {

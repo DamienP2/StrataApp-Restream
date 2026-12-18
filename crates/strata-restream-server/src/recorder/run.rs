@@ -600,10 +600,10 @@ async fn record_once(m: &Arc<Manager>, rec: &Arc<Rec>, cfg: &RecorderConfig, cfg
                     }
                     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
                     let (tx, done) = tokio::sync::oneshot::channel();
-                    let (stop2, key) = (stop.clone(), format!("rec:{}", rec.id));
+                    let (stop2, key, counts) = (stop.clone(), format!("rec:{}", rec.id), rec.capture.clone());
                     std::thread::spawn(move || {
                         crate::procs::tag_thread(key, "Capture");
-                        let _ = tx.send(super::core_in::pump(r, video, sound, stop2));
+                        let _ = tx.send(super::core_in::pump(r, video, sound, stop2, counts));
                     });
                     capture = Some(CardCapture { encoder, stop, done });
                 }

@@ -20,7 +20,7 @@ import { fpsOf, parts, timecode } from '../tc';
 import { Empty } from '../ui/Empty';
 import { useAudioOut } from '../ui/AudioUi';
 import { matrix } from '../ui/Channels';
-import { clockOf, inMinutes, mbps, useDestinations, useNextBroadcasts, useStreams, volume, type Destination, type StreamInfo } from '../streams';
+import { clockOf, faults, inMinutes, mbps, useDestinations, useNextBroadcasts, useStreams, volume, type Destination, type StreamInfo } from '../streams';
 import { encodingOf, ProtoTag, Spark } from '../ui/destination';
 import type { Recorder, StreamerShow } from '../types';
 import { explainGuard } from '../ui/guard';
@@ -422,7 +422,13 @@ function DestPanel({ rec, dests, destsError, streams, failed }: { rec: Recorder;
                       ) : null;
                     })()}
                     <div className="st-card-foot">
-                      <span>{t('{v} sent', { v: volume(s.bytes, locale(), lang() === 'fr') })}</span>
+                      <span>
+                        {t('{v} sent', { v: volume(s.bytes, locale(), lang() === 'fr') })}
+                        {(() => {
+                          const f = faults(s.fluidity);
+                          return f.repeated + f.skipped > 0 ? <small className="st-faults">{[f.repeated ? t('{n} repeated', { n: f.repeated }) : '', f.skipped ? t('{n} skipped', { n: f.skipped }) : ''].filter(Boolean).join(' · ')}</small> : null;
+                        })()}
+                      </span>
                       {mayStop(s) && (
                         <button type="button" className="btn small stop-btn" onClick={() => void stop(d)}>
                           <Square size={9} /> {t('Stop')}

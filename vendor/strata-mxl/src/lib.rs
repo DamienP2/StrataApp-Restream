@@ -13,6 +13,9 @@
 //! - Chaque flux a un identifiant stable (UUID v5) : `sdi/<carte>/<n>` pour une entrée SDI, que
 //!   les applis retrouvent d'un démarrage à l'autre.
 pub mod anc;
+pub mod sync;
+
+pub use sync::{FrameSync, Pick};
 
 use std::{
     path::{Path, PathBuf},
@@ -38,6 +41,89 @@ pub fn domain() -> PathBuf {
     }
 }
 
+/// L'historique que MXL garde de chaque flux (son anneau), en ms : 500 au lieu des 200 de MXL.
+///
+/// Une sortie lit trois images derrière maintenant et tolère deux images de recul de plus
+/// ([`sync`]) : à 25 ou 30 images/s, cela ne tient pas dans 200 ms (quatre images lisibles). 500 ms
+/// donnent 11 images lisibles en 25p (12 en 1080i50, 24 en 1080p50), sans rien changer à la
+/// latence : c'est de la mémoire (`/dev/shm`), pas du retard. Par flux : 69 Mo en 1080i50,
+/// 138 Mo en 1080p50, 553 Mo en 2160p50.
+///
+/// Le Core l'écrit dans `options.json` à la racine du domaine ([`prepare_domain`]) avant d'ouvrir
+/// MXL ; toute instance MXL ouverte ensuite sur ce domaine (le Core, les plugins : la même
+/// `libmxl`) crée ses flux à cette taille. Un flux garde la taille qu'il avait à sa création.
+pub const HISTORY_MS: u64 = 500;
+/// La clé de `options.json` (en ns).
+pub const HISTORY_OPTION: &str = "urn:x-mxl:option:history_duration/v1.0";
+/// Ce que MXL garde sans `options.json`.
+const MXL_DEFAULT_HISTORY_NS: u64 = 200_000_000;
+
+/// L'historique voulu, en ns : [`HISTORY_MS`], ou `STRATA_MXL_HISTORY_MS` (200 à 2000) pour un
+/// essai.
+pub fn wanted_history_ns() -> u64 {
+    let ms = std::env::var("STRATA_MXL_HISTORY_MS").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|ms| (200..=2000).contains(ms));
+    ms.unwrap_or(HISTORY_MS) * 1_000_000
+}
+
+/// L'historique réglé dans `options.json` du domaine, en ns (celui de MXL si rien n'est écrit),
+/// lu comme MXL le lit.
+pub fn domain_history_ns(domain: &Path) -> u64 {
+    std::fs::read_to_string(domain.join("options.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get(HISTORY_OPTION).and_then(|h| h.as_u64()))
+        .filter(|ns| *ns > 0)
+        .unwrap_or(MXL_DEFAULT_HISTORY_NS)
+}
+
+/// Ce que [`prepare_domain`] a fait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Prepared {
+    /// L'historique du domaine, en ns.
+    pub history_ns: u64,
+    /// `options.json` a été écrit ou changé : les flux déjà là ont encore l'ancienne taille.
+    pub changed: bool,
+}
+
+/// Prépare le domaine avant d'y ouvrir MXL : le dossier, et `options.json` avec l'historique
+/// voulu ([`wanted_history_ns`]) ; les autres options du fichier sont gardées. À appeler par le
+/// Core seul (les plugins lisent le fichier, ils ne l'écrivent pas).
+pub fn prepare_domain(domain: &Path) -> Result<Prepared, String> {
+    std::fs::create_dir_all(domain).map_err(|e| format!("cannot create the MXL domain {}: {e}", domain.display()))?;
+    let want = wanted_history_ns();
+    let file = domain.join("options.json");
+    let mut options = match std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
+        Some(serde_json::Value::Object(o)) => o,
+        _ => serde_json::Map::new(),
+    };
+    if options.get(HISTORY_OPTION).and_then(|h| h.as_u64()) == Some(want) {
+        return Ok(Prepared { history_ns: want, changed: false });
+    }
+    options.insert(HISTORY_OPTION.to_string(), serde_json::json!(want));
+    // Écrit à côté puis renommé : un plugin qui ouvre MXL au même moment lit un fichier entier.
+    let tmp = domain.join(format!(".options.json.{}", std::process::id()));
+    let text = serde_json::to_string_pretty(&serde_json::Value::Object(options)).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, text + "\n").and_then(|_| std::fs::rename(&tmp, &file)).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("cannot write {}: {e}", file.display())
+    })?;
+    Ok(Prepared { history_ns: want, changed: true })
+}
+
+/// L'index du grain dont la période contient l'instant `tai_ns` (l'heure de MXL), à `rate` grains
+/// par seconde : arrondi en dessous. C'est la seule convention de Strata pour « le grain de
+/// maintenant », côté écrivain ([`VideoWriter::index_at`]) comme côté lecteur
+/// ([`VideoReader::now_index`]) ; `mxlGetCurrentIndex`, lui, arrondit au plus proche (une
+/// demi-période d'écart). En entrelacé (`interlaced`), la trame du haut de son image (pair).
+pub fn grain_at(tai_ns: u64, rate: (u64, u64), interlaced: bool) -> u64 {
+    let i = (tai_ns as u128 * rate.0.max(1) as u128 / (1_000_000_000u128 * rate.1.max(1) as u128)) as u64;
+    if interlaced {
+        i & !1
+    } else {
+        i
+    }
+}
+
 /// Où chercher la bibliothèque : `STRATA_MXL_LIB`, celle posée avec le Core, puis le système.
 fn libraries() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::env::var_os("STRATA_MXL_LIB").filter(|s| !s.is_empty()).map(PathBuf::from).into_iter().collect();
@@ -56,6 +142,8 @@ pub struct Mxl {
     /// Par flux lu : son empreinte à l'ouverture, et l'instance MXL qui le lit (`Mxl::reading`).
     readers: std::sync::Mutex<std::collections::HashMap<Uuid, (u64, mxl::MxlInstance)>>,
     domain: PathBuf,
+    /// L'historique du domaine à l'ouverture (ns) : la taille des flux créés par cette instance.
+    history_ns: u64,
     /// « 1.2.0 ».
     pub version: String,
     /// La bibliothèque chargée.
@@ -77,7 +165,8 @@ impl Mxl {
                     std::fs::create_dir_all(domain).map_err(|e| format!("cannot create the MXL domain {}: {e}", domain.display()))?;
                     let d = domain.to_str().ok_or("the MXL domain is not UTF-8")?;
                     let inst = mxl::MxlInstance::new(api.clone(), d, "").map_err(|e| format!("cannot open the MXL domain {d}: {e}"))?;
-                    return Ok(Mxl { inst, api, readers: Default::default(), domain: domain.to_path_buf(), version, library: lib });
+                    let history_ns = domain_history_ns(domain);
+                    return Ok(Mxl { inst, api, readers: Default::default(), domain: domain.to_path_buf(), history_ns, version, library: lib });
                 }
                 Err(e) => last = format!("{}: {e}", lib.display()),
             }
@@ -89,6 +178,18 @@ impl Mxl {
         &self.domain
     }
 
+    /// L'historique que MXL garde des flux créés par cette instance, en ns (`options.json` du
+    /// domaine à l'ouverture ; 200 ms sans lui).
+    pub fn history_ns(&self) -> u64 {
+        self.history_ns
+    }
+
+    /// Les grains de l'anneau d'un flux à `rate` grains par seconde créé par cette instance
+    /// (comme MXL le calcule : division entière).
+    fn ring_grains(&self, rate: &mxl::Rational) -> u64 {
+        (self.history_ns as u128 * rate.numerator.max(1) as u128 / (1_000_000_000u128 * rate.denominator.max(1) as u128)) as u64
+    }
+
     /// Crée (ou reprend) le flux vidéo `id` et rend son écrivain.
     pub fn video_writer(&self, id: Uuid, label: &str, v: &Video) -> Result<VideoWriter, String> {
         // Un ancien flux de ce nom, sans écrivain, à un autre format : effacé d'abord (sinon MXL le
@@ -97,7 +198,17 @@ impl Mxl {
             self.collect();
         }
         let def = video_flow_def(id, label, v);
-        let (w, info, _) = self.inst.create_flow_writer(&def, None).map_err(|e| format!("cannot create the MXL flow {id}: {e}"))?;
+        let free = !self.is_active(id);
+        let (mut w, mut info, _) = self.inst.create_flow_writer(&def, None).map_err(|e| format!("cannot create the MXL flow {id}: {e}"))?;
+        // Un ancien flux repris tel quel, à une autre taille d'anneau (créé avant que le domaine
+        // passe à 500 ms) : effacé et recréé, tant que nous sommes son seul écrivain.
+        let ring = |info: &mxl::FlowConfigInfo| info.discrete().ok().map(|d| u64::from(d.grainCount));
+        let want = info.common().grain_rate().ok().map(|r| self.ring_grains(&r));
+        if free && want.is_some() && ring(&info) != want {
+            drop(w);
+            self.collect();
+            (w, info, _) = self.inst.create_flow_writer(&def, None).map_err(|e| format!("cannot create the MXL flow {id}: {e}"))?;
+        }
         // MXL rend le flux existant s'il a encore un écrivain : il doit être à ce format.
         if let Some(actual) = self.video_of(id).filter(|a| a != v) {
             return Err(format!(
@@ -109,7 +220,7 @@ impl Mxl {
         }
         let rate = info.common().grain_rate().map_err(|e| e.to_string())?;
         let grains = w.to_grain_writer().map_err(|e| e.to_string())?;
-        Ok(VideoWriter { inst: self.inst.clone(), grains, rate, video: *v, last: None, clock_back: false })
+        Ok(VideoWriter { inst: self.inst.clone(), grains, rate, video: *v, last: None, clock_back: false, dropped: 0, holes: 0 })
     }
 
     /// L'instance MXL par laquelle lire le flux `id` tel qu'il est maintenant.
@@ -148,8 +259,19 @@ impl Mxl {
         let inst = self.reading(id);
         let r = inst.create_flow_reader(&id.to_string()).map_err(|e| format!("cannot read the MXL flow {id}: {e}"))?;
         let grains = r.to_grain_reader().map_err(|e| e.to_string())?;
-        let rate = grains.get_config_info().map_err(|e| e.to_string())?.common().grain_rate().map_err(|e| e.to_string())?;
-        Ok(VideoReader { inst, grains, rate, video, read_at: std::sync::atomic::AtomicU64::new(u64::MAX), stamp })
+        let config = grains.get_config_info().map_err(|e| e.to_string())?;
+        let rate = config.common().grain_rate().map_err(|e| e.to_string())?;
+        let ring = config.discrete().map(|d| u64::from(d.grainCount)).unwrap_or(0);
+        Ok(VideoReader {
+            inst,
+            grains,
+            rate,
+            ring,
+            video,
+            read_at: std::sync::atomic::AtomicU64::new(u64::MAX),
+            read_grain: std::sync::atomic::AtomicU64::new(u64::MAX),
+            stamp,
+        })
     }
 
     /// Crée (ou reprend) le flux audio `id` (float32, 48 kHz, `channels` canaux).
@@ -184,7 +306,9 @@ impl Mxl {
         let inst = self.reading(id);
         let r = inst.create_flow_reader(&id.to_string()).map_err(|e| format!("cannot read the MXL flow {id}: {e}"))?;
         let samples = r.to_samples_reader().map_err(|e| e.to_string())?;
-        Ok(AudioReader { inst, samples, channels, next: None, stamp })
+        // Ce qui reste lisible derrière la tête : l'historique du domaine (MXL alloue le double).
+        let keep = (self.history_ns as u128 * AUDIO_RATE as u128 / 1_000_000_000) as u64;
+        Ok(AudioReader { inst, samples, channels, next: None, stamp, keep })
     }
 
     /// La vidéo d'un flux d'après sa description (elle change quand l'écrivain le recrée à un
@@ -294,6 +418,11 @@ pub struct VideoWriter {
     last: Option<u64>,
     /// L'heure du système est derrière le flux (elle a reculé) : dit une fois.
     clock_back: bool,
+    /// Images jetées par [`Self::write_v210_at`] / [`Self::write_uyvy_at`] (elles auraient été
+    /// posées en avance sur leur instant : la source va plus vite que l'heure du serveur).
+    dropped: u64,
+    /// Images laissées vides entre deux images posées (la source va plus lentement, ou a calé).
+    holes: u64,
 }
 
 impl VideoWriter {
@@ -307,11 +436,24 @@ impl VideoWriter {
         self.last
     }
 
-    /// De combien de grains l'écrivain est en avance sur maintenant (MXL ne garde que 200 ms :
-    /// trop d'avance, et ce qui est écrit est perdu).
+    /// De combien de grains l'écrivain est en avance sur le grain de maintenant (MXL ne garde
+    /// qu'un historique borné : trop d'avance, et ce qui est écrit est perdu).
     pub fn ahead(&self) -> i64 {
-        let now = self.inst.get_current_index(&self.rate) as i64;
+        let now = self.now_index() as i64;
         self.last.map_or(0, |l| l as i64 - now)
+    }
+
+    /// Images jetées parce qu'elles auraient été posées en avance sur leur instant
+    /// ([`sync::place`] : une source plus rapide que l'heure du serveur en perd une par image
+    /// d'écart).
+    pub fn dropped(&self) -> u64 {
+        self.dropped
+    }
+
+    /// Images laissées vides entre deux images posées à leur instant (une source plus lente que
+    /// l'heure du serveur : une par image d'écart ; ou une source qui a calé).
+    pub fn holes(&self) -> u64 {
+        self.holes
     }
 
     /// L'instant de la dernière image écrite, en échantillons à 48 kHz (sa première trame en
@@ -338,7 +480,8 @@ impl VideoWriter {
     /// écrit. En entrelacé, une image commence sur un index pair (trame du haut), sa seconde trame
     /// sur l'impair qui suit.
     fn next_index(&mut self, first_field: bool, want: Option<u64>) -> u64 {
-        let now = self.inst.get_current_index(&self.rate);
+        // Le grain qui contient maintenant (arrondi en dessous : jamais en avance sur l'heure).
+        let now = self.now_index();
         // Plus de 2 s d'avance sur l'heure (des images écrites d'affilée après des à-coups, sans
         // horodatage de la source) : retour à l'heure. Le son suit : il est posé à l'index de
         // son image (`last_frame_audio_index`).
@@ -363,7 +506,9 @@ impl VideoWriter {
         };
         if self.video.interlaced {
             match (first_field, self.last) {
-                (true, _) if i % 2 == 1 => i += 1,
+                // La trame du haut sur l'index pair de son image : celui de maintenant, ou le
+                // suivant si cette image-là est déjà écrite.
+                (true, l) if i % 2 == 1 => i = if l.is_none_or(|l| l < i - 1) { i - 1 } else { i + 1 },
                 // La seconde trame va juste après la première, quelle que soit l'heure d'arrivée
                 // (une trame qui finit d'arriver après la frontière tomberait sinon sur un pair).
                 (false, Some(l)) if l % 2 == 0 && i > l => i = l + 1,
@@ -385,12 +530,13 @@ impl VideoWriter {
     }
 
     /// Un grain rempli ligne par ligne, sur place (`fill(n° de ligne du grain, ligne)`).
-    fn grain_fill(&mut self, first_field: bool, fill: &mut dyn FnMut(usize, &mut [u8])) -> Result<(), String> {
-        self.grain_fill_at(first_field, None, fill)
-    }
-
     fn grain_fill_at(&mut self, first_field: bool, want: Option<u64>, fill: &mut dyn FnMut(usize, &mut [u8])) -> Result<(), String> {
         let index = self.next_index(first_field, want);
+        self.grain_fill_index(index, fill)
+    }
+
+    /// Le grain `index` rempli ligne par ligne, sur place.
+    fn grain_fill_index(&mut self, index: u64, fill: &mut dyn FnMut(usize, &mut [u8])) -> Result<(), String> {
         let stride = v210_stride(self.video.width);
         let mut g = self.grains.open_grain(index).map_err(|e| format!("cannot open MXL grain {index}: {e}"))?;
         let slices = g.total_slices();
@@ -426,8 +572,91 @@ impl VideoWriter {
         self.grain(!second, at, &mut (0..lines).map(row))
     }
 
+    /// L'index du grain qui contient maintenant (à la cadence des grains : des trames en
+    /// entrelacé), arrondi en dessous ([`grain_at`]).
+    pub fn now_index(&self) -> u64 {
+        grain_at(self.inst.get_time(), self.grain_rate(), false)
+    }
+
+    /// Un grain v210 (une image, ou une trame en entrelacé : index pair pour celle du haut) posé
+    /// exactement à `index`. Erreur si `index` n'est pas après le dernier grain écrit.
+    pub fn write_grain_v210_index(&mut self, grain: &[u8], stride: usize, index: u64) -> Result<(), String> {
+        if self.last.is_some_and(|l| index <= l) {
+            return Err(format!("MXL grain {index} is not after the last one written"));
+        }
+        self.last = Some(index);
+        let lines = self.video.grain_lines() as usize;
+        let mut rows = (0..lines).map(|y| &grain[(y * stride).min(grain.len())..(y * stride + stride).min(grain.len())]);
+        self.grain_fill_index(index, &mut |_, dst| {
+            if let Some(src) = rows.next() {
+                let n = src.len().min(dst.len());
+                dst[..n].copy_from_slice(&src[..n]);
+            }
+        })
+    }
+
+    /// L'index de grain de l'instant `tai_ns` (l'heure de MXL, [`Mxl::now_ns`]) ; en entrelacé,
+    /// celui de la trame du haut de son image (pair).
+    pub fn index_at(&self, tai_ns: u64) -> u64 {
+        grain_at(tai_ns, self.grain_rate(), self.video.interlaced)
+    }
+
+    /// L'instant (ns, l'heure de MXL) du début du grain `index`.
+    pub fn time_of(&self, index: u64) -> u64 {
+        let (num, den) = self.grain_rate();
+        (index as u128 * 1_000_000_000 * den as u128).div_ceil(num as u128) as u64
+    }
+
+    /// Où poser l'image de l'index `at` (son instant, [`sync::place`]) : à la suite tant qu'elle
+    /// reste entre zéro et deux images derrière lui, un trou d'une image au-delà, None (jetée,
+    /// comptée) si elle serait posée en avance.
+    fn place_at(&mut self, at: u64) -> Option<u64> {
+        let step = 1 + self.video.interlaced as u64;
+        let (num, den) = self.grain_rate();
+        let last = self.last.map(|l| l / step * step);
+        match sync::place(last, at, step, 10 * num / den) {
+            Some(i) => {
+                if let Some(l) = last.filter(|l| i > l + step) {
+                    self.holes += (i - l) / step - 1;
+                }
+                Some(i)
+            }
+            None => {
+                self.dropped += 1;
+                None
+            }
+        }
+    }
+
+    /// Une image v210 posée à l'index de son instant `at` (celui de son tick, de sa capture :
+    /// [`Self::index_at`]) plutôt qu'à la suite de la dernière. Faux : jetée (elle aurait été
+    /// posée en avance sur son instant ; comptée, [`Self::dropped`]).
+    pub fn write_v210_at(&mut self, frame: &[u8], stride: usize, at: u64) -> Result<bool, String> {
+        let Some(i) = self.place_at(at) else { return Ok(false) };
+        let h = self.video.height as usize;
+        let row = |y: usize| &frame[y * stride..(y * stride + stride).min(frame.len())];
+        if self.video.interlaced {
+            self.grain(true, Some(i), &mut (0..h).step_by(2).map(row))?;
+            self.grain(false, Some(i + 1), &mut (1..h).step_by(2).map(row))?;
+        } else {
+            self.grain(true, Some(i), &mut (0..h).map(row))?;
+        }
+        Ok(true)
+    }
+
+    /// Une image UYVY 8 bits posée à l'index de son instant `at` (voir [`Self::write_v210_at`]).
+    pub fn write_uyvy_at(&mut self, frame: &[u8], stride: usize, at: u64) -> Result<bool, String> {
+        let Some(i) = self.place_at(at) else { return Ok(false) };
+        self.uyvy(frame, stride, Some(i))?;
+        Ok(true)
+    }
+
     /// Une image UYVY 8 bits, passée en v210 directement dans le grain (sans image intermédiaire).
     pub fn write_uyvy(&mut self, frame: &[u8], stride: usize) -> Result<(), String> {
+        self.uyvy(frame, stride, None)
+    }
+
+    fn uyvy(&mut self, frame: &[u8], stride: usize, at: Option<u64>) -> Result<(), String> {
         let (w, h) = (self.video.width as usize, self.video.height as usize);
         let put = |y: usize, dst: &mut [u8]| {
             if let Some(src) = frame.get(y * stride..y * stride + w * 2) {
@@ -435,19 +664,75 @@ impl VideoWriter {
             }
         };
         if self.video.interlaced {
-            self.grain_fill(true, &mut |i, dst| put(2 * i, dst))?;
-            self.grain_fill(false, &mut |i, dst| {
+            self.grain_fill_at(true, at, &mut |i, dst| put(2 * i, dst))?;
+            self.grain_fill_at(false, at.map(|i| i + 1), &mut |i, dst| {
                 if 2 * i + 1 < h {
                     put(2 * i + 1, dst)
                 }
             })
         } else {
-            self.grain_fill(true, &mut |i, dst| {
+            self.grain_fill_at(true, at, &mut |i, dst| {
                 if i < h {
                     put(i, dst)
                 }
             })
         }
+    }
+}
+
+/// La cadence d'un écrivain : chaque image à l'instant de son grain, sur la grille de MXL.
+///
+/// ```ignore
+/// let mut pace = strata_mxl::Pacer::new();
+/// loop {
+///     let at = pace.wait(&writer);          // dort jusqu'à l'instant du prochain grain
+///     paint(&mut frame);
+///     writer.write_uyvy_at(&frame, stride, at)?;
+/// }
+/// ```
+///
+/// Une boucle « écrire, puis dormir une période » dérive (la période s'allonge du temps de
+/// peinture) et laisse des grains vides ; une écriture « à l'arrivée » tombe tantôt dans le grain
+/// de maintenant, tantôt dans le suivant. Ici l'image N va dans le grain N, à son heure : c'est
+/// ce que lisent les sorties du Core, trois images plus tard.
+#[derive(Debug, Default)]
+pub struct Pacer {
+    /// Le prochain grain à écrire (le premier de son image).
+    at: Option<u64>,
+    skipped: u64,
+}
+
+impl Pacer {
+    pub fn new() -> Pacer {
+        Pacer::default()
+    }
+
+    /// Attend l'instant du prochain grain d'image de `w` et rend son index (pair en entrelacé), à
+    /// donner à [`VideoWriter::write_v210_at`] / [`VideoWriter::write_uyvy_at`]. Plus de deux
+    /// images de retard (la machine chargée, un calcul trop long) : les grains passés sont
+    /// sautés (comptés, [`Self::skipped`]) et on repart de celui de maintenant.
+    pub fn wait(&mut self, w: &VideoWriter) -> u64 {
+        let step = 1 + w.video.interlaced as u64;
+        let now = w.inst.get_time();
+        let mut at = self.at.unwrap_or_else(|| w.index_at(now) + step);
+        // L'heure revenue en arrière : on repart de maintenant.
+        if w.time_of(at) > now + 1_000_000_000 {
+            at = w.index_at(now) + step;
+        }
+        let due = w.time_of(at);
+        if due > now {
+            w.inst.sleep_for(Duration::from_nanos(due - now));
+        } else if w.index_at(now) > at + 2 * step {
+            self.skipped += (w.index_at(now) - at) / step;
+            at = w.index_at(now);
+        }
+        self.at = Some(at + step);
+        at
+    }
+
+    /// Les images sautées parce que l'écrivain avait plus de deux images de retard.
+    pub fn skipped(&self) -> u64 {
+        self.skipped
     }
 }
 
@@ -506,9 +791,13 @@ pub struct VideoReader {
     inst: mxl::MxlInstance,
     grains: mxl::GrainReader,
     rate: mxl::Rational,
+    /// Les grains de l'anneau du flux (0 : inconnu).
+    ring: u64,
     pub video: Video,
     /// Le début de la dernière image lue, en échantillons à 48 kHz (`u64::MAX` : aucune).
     read_at: std::sync::atomic::AtomicU64,
+    /// Le premier grain de la dernière image lue (`u64::MAX` : aucune).
+    read_grain: std::sync::atomic::AtomicU64,
     /// L'empreinte du flux à l'ouverture (`Mxl::stale`).
     pub stamp: Option<u64>,
 }
@@ -547,6 +836,83 @@ impl VideoReader {
         self.grains.get_grain_non_blocking(i).ok().filter(|g| g.index == i && g.flags & GRAIN_INVALID == 0 && g.payload.len() >= size)
     }
 
+    /// L'index du grain qui contient maintenant (l'heure de MXL), arrondi en dessous
+    /// ([`grain_at`]) ; en entrelacé, la trame du haut de l'image de maintenant.
+    pub fn now_index(&self) -> u64 {
+        grain_at(self.inst.get_time(), self.grain_rate(), self.video.interlaced)
+    }
+
+    /// Les grains de l'anneau du flux (0 : inconnu) : ce que MXL en garde.
+    pub fn ring_grains(&self) -> u64 {
+        self.ring
+    }
+
+    /// Les images entières lisibles derrière la tête (0 : inconnu) : l'anneau moins le grain
+    /// réservé à l'écrivain.
+    pub fn ring_frames(&self) -> u64 {
+        self.ring.saturating_sub(1) / (1 + self.video.interlaced as u64)
+    }
+
+    /// Le plus vieux grain encore lisible quand la tête est à `head` (comme MXL le calcule :
+    /// `tête − grains + 2`, un grain étant réservé à l'écrivain) ; None : anneau inconnu.
+    pub fn oldest(&self, head: u64) -> Option<u64> {
+        match self.ring {
+            0 => None,
+            n if head >= n => Some(head - n + 2),
+            _ => Some(0),
+        }
+    }
+
+    /// L'image qui commence au grain `first` : entière, passée sans image (un trou de
+    /// l'écrivain), déjà écrasée dans l'anneau, ou pas encore écrite.
+    pub fn avail(&self, first: u64) -> sync::Avail {
+        match self.head() {
+            Some(h) => self.avail_at(first, h),
+            None => sync::Avail::NotYet,
+        }
+    }
+
+    fn avail_at(&self, first: u64, head: u64) -> sync::Avail {
+        let size = v210_stride(self.video.width) * self.video.grain_lines() as usize;
+        let last = first + self.video.interlaced as u64;
+        if head < last {
+            sync::Avail::NotYet
+        } else if self.oldest(head).is_some_and(|o| first < o) {
+            sync::Avail::TooOld
+        } else if self.grain(first, size).is_some() && (!self.video.interlaced || self.grain(last, size).is_some()) {
+            sync::Avail::Ready
+        } else {
+            sync::Avail::Missing
+        }
+    }
+
+    /// L'image à sortir à cette image d'une sortie à sa propre horloge (SDI, NDI, encodeur) : lue à
+    /// latence fixe derrière maintenant, une de plus à chaque appel ([`FrameSync`]). None si rien
+    /// n'a été écrit depuis `fresh` (au moins 250 ms : une source peut être en retard d'autant que
+    /// la latence la plus haute de la synchro). À lire ensuite avec [`Self::with_grain`] /
+    /// [`Self::grain_into`].
+    pub fn frame_sync(&self, sync: &mut FrameSync, fresh: Duration) -> Option<Pick> {
+        self.frame_sync_at(sync, fresh, 0)
+    }
+
+    /// Comme [`Self::frame_sync`], pour l'image de sortie d'il y a `back` tours : une sortie qui
+    /// remplit sa file après un retard (plusieurs images demandées d'un coup) demande chacune
+    /// avec le « maintenant » de son tour (`back` = combien d'images la suivent dans la rafale),
+    /// et la suite sort sans saut.
+    pub fn frame_sync_at(&self, sync: &mut FrameSync, fresh: Duration, back: u64) -> Option<Pick> {
+        let head = self.head()?;
+        let now = self.now_index();
+        let (num, den) = self.grain_rate();
+        let age = now.saturating_sub(head) as f64 * den as f64 / num as f64;
+        if age > fresh.as_secs_f64().max(0.25) {
+            sync.reset();
+            return None;
+        }
+        let step = 1 + self.video.interlaced as u64;
+        let w = sync::Window { now: now.saturating_sub(back * step), head, oldest: self.oldest(head), step, rate: num as f64 / (den * step) as f64 };
+        sync.decide(w, |i| self.avail_at(i, head))
+    }
+
     /// L'index du dernier grain écrit.
     pub fn head(&self) -> Option<u64> {
         self.grains.get_runtime_info().ok().map(|i| i.headIndex)
@@ -575,6 +941,7 @@ impl VideoReader {
     }
 
     fn note_read(&self, first_grain: u64) {
+        self.read_grain.store(first_grain, std::sync::atomic::Ordering::Relaxed);
         let (num, den) = (self.rate.numerator.max(1) as u128, self.rate.denominator.max(1) as u128);
         let at = (first_grain as u128 * AUDIO_RATE as u128 * den / num) as u64;
         self.read_at.store(at, std::sync::atomic::Ordering::Relaxed);
@@ -584,6 +951,12 @@ impl VideoReader {
     /// là où l'appli a posé son son (`VideoWriter::last_frame_audio_index`).
     pub fn last_frame_audio_index(&self) -> Option<u64> {
         Some(self.read_at.load(std::sync::atomic::Ordering::Relaxed)).filter(|v| *v != u64::MAX)
+    }
+
+    /// Le premier grain de la dernière image lue : là où lire sa key (le flux `…/key` d'une appli,
+    /// écrit au même grain que son image).
+    pub fn last_read_grain(&self) -> Option<u64> {
+        Some(self.read_grain.load(std::sync::atomic::Ordering::Relaxed)).filter(|v| *v != u64::MAX)
     }
 
     /// L'image qui commence au grain `first` copiée dans `out`, trames entrelacées remises
@@ -740,6 +1113,8 @@ pub struct AudioReader {
     next: Option<u64>,
     /// L'empreinte du flux à l'ouverture (`Mxl::stale`).
     pub stamp: Option<u64>,
+    /// Les échantillons lisibles derrière la tête (l'historique du domaine).
+    keep: u64,
 }
 
 impl AudioReader {
@@ -757,8 +1132,8 @@ impl AudioReader {
     /// `out` (réutilisé). Faux s'ils ne sont pas (encore, ou plus) dans le flux.
     pub fn read_at(&self, start: u64, n: usize, out: &mut Vec<f32>) -> bool {
         let Some(written) = self.samples.get_runtime_info().ok().map(|i| i.headIndex) else { return false };
-        // MXL garde 400 ms de son ; au-delà, c'est perdu.
-        if n == 0 || start + n as u64 - 1 > written || written - start > AUDIO_RATE as u64 * 2 / 5 {
+        // MXL garde l'historique du domaine derrière la tête (500 ms) ; au-delà, c'est perdu.
+        if n == 0 || start + n as u64 - 1 > written || written - start > self.keep.max(AUDIO_RATE as u64 / 5) {
             return false;
         }
         let Ok(data) = self.samples.get_samples_non_blocking(start + n as u64 - 1, n) else { return false };
@@ -1114,6 +1489,46 @@ mod tests {
         assert!(def.contains("interlaced_tff") && def.contains("video/v210"));
     }
 
+    #[test]
+    fn the_domain_history_is_set_once_and_other_options_are_kept() {
+        let dir = std::env::temp_dir().join(format!("strata-mxl-options-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // Rien d'écrit : l'historique de MXL.
+        assert_eq!(domain_history_ns(&dir), 200_000_000);
+        let p = prepare_domain(&dir).unwrap();
+        assert_eq!(p, Prepared { history_ns: HISTORY_MS * 1_000_000, changed: true });
+        assert_eq!(domain_history_ns(&dir), 500_000_000);
+        // Tel que MXL le lit : un objet JSON, la valeur en nombre.
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("options.json")).unwrap()).unwrap();
+        assert_eq!(v[HISTORY_OPTION], serde_json::json!(500_000_000u64));
+        // Déjà réglé : rien n'est réécrit.
+        assert!(!prepare_domain(&dir).unwrap().changed);
+        // Une autre valeur, d'autres options : la valeur est reprise, les options gardées.
+        std::fs::write(dir.join("options.json"), r#"{"x-other": true, "urn:x-mxl:option:history_duration/v1.0": 200000000}"#).unwrap();
+        assert!(prepare_domain(&dir).unwrap().changed);
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("options.json")).unwrap()).unwrap();
+        assert_eq!((v["x-other"].as_bool(), v[HISTORY_OPTION].as_u64()), (Some(true), Some(500_000_000)));
+        // Un fichier illisible : remplacé.
+        std::fs::write(dir.join("options.json"), "not json").unwrap();
+        assert!(prepare_domain(&dir).unwrap().changed);
+        assert_eq!(domain_history_ns(&dir), 500_000_000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_grain_of_an_instant_is_the_one_whose_period_holds_it() {
+        // 25 images/s : 40 ms par grain. Jamais le grain suivant avant son début.
+        assert_eq!(grain_at(1_000_000_000, (25, 1), false), 25);
+        assert_eq!(grain_at(1_039_999_999, (25, 1), false), 25);
+        assert_eq!(grain_at(1_040_000_000, (25, 1), false), 26);
+        // 1080i50 : des trames ; la trame du haut de l'image qui contient l'instant.
+        assert_eq!(grain_at(1_039_999_999, (50, 1), true), 50);
+        assert_eq!(grain_at(1_040_000_000, (50, 1), true), 52);
+        // 29,97 : le grain 30 commence à 1,001 s.
+        assert_eq!(grain_at(1_000_999_999, (30000, 1001), false), 29);
+        assert_eq!(grain_at(1_001_000_000, (30000, 1001), false), 30);
+    }
+
     /// Avec la vraie bibliothèque (voir plus bas).
     #[test]
     #[ignore]
@@ -1164,6 +1579,35 @@ mod tests {
                 v210_to_uyvy(&got[y * stride..(y + 1) * stride], &mut line, 1280);
                 assert_eq!(line[1], ((y % 200) + 16) as u8, "line {y} interlaced {interlaced}");
             }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Des images posées à l'index de leur instant, lues par la synchro d'image deux images
+    /// derrière maintenant.
+    #[test]
+    #[ignore]
+    fn pictures_written_at_their_instant_are_read_by_the_frame_sync() {
+        let dir = std::env::temp_dir().join(format!("strata-mxl-fs-{}", std::process::id()));
+        let mxl = Mxl::open_at(&dir).unwrap();
+        for interlaced in [false, true] {
+            let v = Video { width: 1280, height: 720, rate: (25, 1), interlaced };
+            let id = flow_id(&format!("test/fs/{interlaced}"));
+            let mut w = mxl.video_writer(id, "test", &v).unwrap();
+            let step = 1 + interlaced as u64;
+            let frame = vec![128u8; 1280 * 2 * 720];
+            let now = w.index_at(mxl.now_ns());
+            // Cinq images jusqu'à maintenant, à leur index ; une de trop tôt : jetée.
+            for k in (0..5).rev() {
+                assert!(w.write_uyvy_at(&frame, 2560, now - k * step).unwrap());
+            }
+            assert_eq!(w.last_index(), Some(now + step - 1));
+            assert!(!w.write_uyvy_at(&frame, 2560, now - 3 * step).unwrap());
+            let r = mxl.video_reader(id).unwrap();
+            let mut fs = FrameSync::new();
+            let p = r.frame_sync(&mut fs, Duration::from_secs(1)).expect("a picture");
+            assert!(p.new && p.first.is_multiple_of(step) && p.first <= now && p.first + 3 * step >= now, "{p:?} now {now}");
+            assert!(r.with_grain(p.first, |_, b| b.is_some() == interlaced).unwrap());
         }
         let _ = std::fs::remove_dir_all(dir);
     }

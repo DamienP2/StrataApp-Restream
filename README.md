@@ -11,7 +11,13 @@ Streamer de Strata LiveCut, sorti en appli à part.
   regarde dans le Streamer ou qu'elle part en direct (une heure au plus de réserve sur le disque).
 - **Programme** : l'image (fondu, coupe), une incrustation, des habillages, le mixage des pistes
   son, l'écoute au casque. *Vidéo* et *Son*, dans la barre du haut, montrent ou masquent l'image
-  (avec le mélangeur) et le son (gardé pour chaque personne).
+  (avec le mélangeur) et le son (gardé pour chaque personne). Il est écrit en MXL en 4:2:2, chaque
+  image dans le grain de son instant (cadence de la grille MXL : jamais en avance, un retard de
+  plus de deux images saute des grains au lieu de s'accumuler). Une source entrelacée garde tous
+  ses instants : 1080i50 donne un programme à 50 images par seconde.
+- **Fluidité** : images en retard, répétées, sautées, grains vides, file d'attente : `fluidity`
+  de `GET /api/streams` et de `GET /api/program/<source>` ; sur la carte d'un direct dès qu'une
+  image a été répétée ou sautée. La lecture d'une source en MXL : `capture` de son état.
 - **Directs** : les destinations sont celles que le Core réserve à Restream (*Réglages › Restream
   › Sorties*, ou *Flux › Sorties*), sans canal : chaque direct choisit la sienne ; Restream n'en
   crée ni n'en retire. Un direct lance la destination avec le programme et l'arrête à la fin ; le Core l'encode
@@ -38,8 +44,9 @@ l'envoi des directs, la santé et les alertes, les mises à jour.
 
 `strata-app.toml` : identifiant `restream`, port 8102, `access = "/strata/access"`. Le Core lui donne
 son adresse d'écoute (`STRATA_APP_BIND`), son dossier de données (`STRATA_APP_DATA`), l'API du Core
-(`STRATA_CORE_URL`), le domaine et la bibliothèque MXL (`STRATA_MXL_DOMAIN`, `STRATA_MXL_LIB`). Il faut
-FFmpeg sur le serveur.
+(`STRATA_CORE_URL`), le domaine et la bibliothèque MXL (`STRATA_MXL_DOMAIN`, `STRATA_MXL_LIB`), la
+priorité temps réel de ses fils de cadence (`STRATA_RT_PRIORITY` ; sans elle, ils restent tels
+quels). Il faut FFmpeg sur le serveur, et le Core 0.5.153 au moins (historique MXL de 500 ms).
 
 Droits (`[[rights]]`, donnés par le Core dans `X-Strata-Rights`) : `stream.access` (ouvrir Restream),
 `stream.mixer` (le programme : image, habillage, pages web), `stream.run.own` / `stream.run.all`

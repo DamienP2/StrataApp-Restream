@@ -1483,6 +1483,7 @@ button.load-gauge:hover { background: var(--panel-2); border-color: var(--line);
 .st-card.live .st-graph .io-spark { color: color-mix(in srgb, var(--live) 70%, var(--text)); }
 .st-graph b { position: absolute; top: 5px; left: 6px; padding: 1px 5px; border-radius: 4px; background: color-mix(in srgb, var(--panel) 80%, transparent); font: 700 12.5px var(--mono); color: var(--text); }
 .st-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; font: 11.5px var(--mono); color: var(--text-3); }
+.st-faults { margin-left: 8px; color: var(--warn, #d97706); }
 /* Stopping (a live, a recording): a plain red button, the same everywhere. */
 .stop-btn { display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 12px; gap: 6px; border-radius: 7px; border: 1px solid var(--live) !important; background: var(--live-btn) !important; color: #fff !important; font: 600 12px Inter, sans-serif; cursor: pointer; }
 .stop-btn:hover:not(:disabled) { background: var(--live) !important; }

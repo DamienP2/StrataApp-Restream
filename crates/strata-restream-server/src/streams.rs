@@ -422,13 +422,15 @@ impl Streams {
                         "duration": st.live_since.map(|t| now - t), "bytes": st.bytes, "kbps": st.kbps.round(),
                         "history": st.history.iter().map(|k| k.round()).collect::<Vec<_>>(),
                         "stopAt": st.down_since.map(|t| t + DOWN_LIMIT),
+                        // What is counted of its programme's fluidity (null: no programme made).
+                        "fluidity": self.programs.fluidity(&s.source),
                     })
                 })
                 .chain({
                     let mut f = self.failed.lock().unwrap();
                     f.retain(|_, x| now - x.at < 600_000);
                     f.iter()
-                        .map(|(dest, x)| json!({ "destination": dest, "source": x.source, "started": x.at, "state": "failed", "message": x.message, "note": "", "liveSince": null, "duration": null, "bytes": 0, "kbps": 0, "history": [], "stopAt": null }))
+                        .map(|(dest, x)| json!({ "destination": dest, "source": x.source, "started": x.at, "state": "failed", "message": x.message, "note": "", "liveSince": null, "duration": null, "bytes": 0, "kbps": 0, "history": [], "stopAt": null, "fluidity": null }))
                         .collect::<Vec<_>>()
                 })
                 .collect(),

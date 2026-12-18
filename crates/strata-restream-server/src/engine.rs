@@ -1,13 +1,12 @@
-//! Streamer: the processes around a programme's mixer (`crate::mixer`). The source's decoder
-//! (FFmpeg: the source's relay to raw pictures and sound, in step), the encoder (FFmpeg: what the
-//! mixer makes to H.264 and AAC in MPEG-TS) and the relay the lives read. The decoder comes and
-//! goes with the source; the encoder, made again only if it stops, and the lives do not.
+//! Streamer: what is around a programme's mixer (`crate::mixer`). The source's decoder (FFmpeg:
+//! the source to raw pictures and sound, in step) and the programme's flows in MXL, which the
+//! mixer writes and the Core sends. The decoder comes and goes with the source; the flows, opened
+//! again only if a write fails, and the lives do not.
 use std::{
     net::{Ipv4Addr, UdpSocket},
     process::Stdio,
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-        mpsc::{channel, RecvTimeoutError},
+        atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
     time::Duration,
@@ -20,7 +19,7 @@ use tokio::{
 };
 
 use crate::{
-    mixer::{Inputs, Sink, TRACKS},
+    mixer::{Inputs, Outlet, Writers, TRACKS},
     program::{Runner, Shape},
     recorder::{now_ms, Manager, Rec},
     ts::Seen,
@@ -51,6 +50,19 @@ impl Picks {
 /// The sound of a track as the mixer takes it: 48 kHz stereo, from the moment 0, in step.
 const SOUND: &str = "aresample=48000:async=1:first_pts=0,aformat=sample_fmts=flt:channel_layouts=stereo";
 
+/// What the decoder does to the source's pictures: deinterlaced a picture a field (an interlaced
+/// source keeps every instant of its motion: 1080i50 gives 50 pictures a second, the programme's
+/// rate; a progressive one goes through), at the programme's size (its shape kept, bands added)
+/// and rate, in 4:2:2 as the programme's flow is. `field`: said for raw pictures, which carry no
+/// field order.
+fn picture_filter(sh: &Shape, field: &str) -> String {
+    let (w, h) = (sh.w, sh.h);
+    format!("{field}bwdif=mode=send_field:deint=interlaced,scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={}/{}:start_time=0,format={PIXELS}", sh.rate.num, sh.rate.den)
+}
+
+/// The mixer's pictures: UYVY, 8-bit 4:2:2.
+const PIXELS: &str = "uyvy422";
+
 /// The source's decoder: deinterlaced pictures at the programme's size (its shape kept, bands
 /// added) and rate, on its output; the sound of each track given, 48 kHz stereo, to its port.
 /// Pictures made at an even rate from the moment 0 (`fps`: a hole filled), the sound alike
@@ -69,13 +81,13 @@ fn decoder_args(sh: &Shape, input: &str, picks: &Picks, ports: &[u16]) -> Vec<St
     let mut rest = tracks.iter().zip(ports);
     if matches!(picks, Picks::Known { video: false, .. }) && !tracks.is_empty() {
         let ((_, first), &port) = rest.next().unwrap_or((&tracks[0], &0));
-        a.extend(s(&["-filter_complex", &format!("[{first}]{SOUND},asplit[t0][w];[w]showwaves=s={w}x{h}:r={rate}:colors=black,format=yuv420p[v]"), "-map", "[v]"]));
-        a.extend(s(&["-f", "rawvideo", "-pix_fmt", "yuv420p", "pipe:1", "-map", "[t0]"]));
+        a.extend(s(&["-filter_complex", &format!("[{first}]{SOUND},asplit[t0][w];[w]showwaves=s={w}x{h}:r={rate}:colors=black,format={PIXELS}[v]"), "-map", "[v]"]));
+        a.extend(s(&["-f", "rawvideo", "-pix_fmt", PIXELS, "pipe:1", "-map", "[t0]"]));
         a.extend(sound(port));
     } else {
         a.extend(s(&["-map", "0:v:0", "-vf"]));
-        a.push(format!("bwdif=mode=send_frame:deint=interlaced,scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={rate}:start_time=0,format=yuv420p"));
-        a.extend(s(&["-f", "rawvideo", "-pix_fmt", "yuv420p", "pipe:1"]));
+        a.push(picture_filter(sh, ""));
+        a.extend(s(&["-f", "rawvideo", "-pix_fmt", PIXELS, "pipe:1"]));
     }
     for ((_, spec), &port) in rest {
         a.extend(s(&["-map", spec, "-af", SOUND]));
@@ -87,11 +99,9 @@ fn decoder_args(sh: &Shape, input: &str, picks: &Picks, ports: &[u16]) -> Vec<St
 /// The same from a source the Core encodes (an SDI input, a ST 2110 flow, an NDI source, a test
 /// pattern), read as the Core has it — its raw pictures (v210) and sound (32-bit float), in MXL —
 /// rather than decoded back from its encoded relay: one decoding less, and what goes on air is one
-/// generation of compression closer to the source. `video`, `audio`: the pipes the capture writes;
-/// each pair of channels is a track.
+/// generation of compression closer to the source (and stays 4:2:2). `video`, `audio`: the pipes
+/// the capture writes; each pair of channels is a track.
 fn raw_decoder_args(sh: &Shape, v: &strata_mxl::Video, channels: usize, video: &std::path::Path, audio: &std::path::Path, tracks: &[(usize, u16)]) -> Vec<String> {
-    let (w, h) = (sh.w, sh.h);
-    let rate = format!("{}/{}", sh.rate.num, sh.rate.den);
     let s = crate::util::strs;
     let mut a = s(&["-hide_banner", "-nostdin", "-nostats", "-loglevel", "error", "-filter_threads", "2"]);
     // Raw inputs whose format is given: nothing to probe (see `core_in::encoder_args`).
@@ -101,8 +111,8 @@ fn raw_decoder_args(sh: &Shape, v: &strata_mxl::Video, channels: usize, video: &
     // Raw pictures carry no field order: said, so that only interlaced sources are deinterlaced.
     let field = if v.interlaced { "setfield=tff," } else { "" };
     a.extend(s(&["-map", "0:v:0", "-vf"]));
-    a.push(format!("{field}bwdif=mode=send_frame:deint=interlaced,scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={rate}:start_time=0,format=yuv420p"));
-    a.extend(s(&["-f", "rawvideo", "-pix_fmt", "yuv420p", "pipe:1"]));
+    a.push(picture_filter(sh, field));
+    a.extend(s(&["-f", "rawvideo", "-pix_fmt", PIXELS, "pipe:1"]));
     for &(k, port) in tracks {
         let pick = if n >= 2 { format!("pan=stereo|c0=c{}|c1=c{},", 2 * k, 2 * k + 1) } else { String::new() };
         a.extend(s(&["-map", "1:a", "-af", &format!("{pick}{SOUND}"), "-f", "f32le", "-ar", "48000", "-ac", "2", &format!("tcp://127.0.0.1:{port}")]));
@@ -128,6 +138,27 @@ async fn open_raw(rec: &Arc<Rec>) -> Option<crate::recorder::core_in::Recording>
     .flatten()
 }
 
+/// The picture of a source the Core encodes as it is in MXL (its size, its rate, interlaced or
+/// not): what the programme's shape goes by, rather than its encoded relay's. None: another
+/// source, or not there yet.
+pub(crate) async fn raw_video(rec: &Arc<Rec>) -> Option<strata_mxl::Video> {
+    let cfg = rec.config();
+    if cfg.protocol != crate::recorder::Protocol::Core {
+        return None;
+    }
+    tokio::task::spawn_blocking(move || {
+        let key = cfg.url.trim();
+        if !crate::core::core().encodes(key) {
+            return None;
+        }
+        let flow = crate::core::core().source(key).ok()?.video?;
+        crate::core::mxl()?.video_of(crate::core::flow_of(&flow))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 /// The source's decoder, while the programme is wanted: started when the source comes, again when
 /// it stops (the source lost). All the source's tracks that send something in it: one that stops
 /// is silence (it holds nothing back).
@@ -143,7 +174,7 @@ pub async fn decode(recorders: Arc<Manager>, source: String, sh: Shape, inputs: 
             let picks = wait_picks(&watch, &rec, sh.tracks).await;
             r.at_stage("the decoder reads the source");
             tracing::debug!("programme of {}: the decoder starts with {picks:?}", rec.config().name);
-            let Some(why) = decode_once(&recorders.ffmpeg, recorders.data_dir(), &rec, &sh, &picks, &inputs, &mut stop).await else { return };
+            let Some(why) = decode_once(&recorders.ffmpeg, recorders.data_dir(), &rec, &sh, &picks, &inputs, &r, &mut stop).await else { return };
             // Its port taken meanwhile by another: again at once, nothing to say.
             if why.contains("bind failed") {
                 tokio::time::sleep(Duration::from_millis(200)).await;
@@ -188,7 +219,8 @@ pub fn in_segments(rec: &Rec) -> bool {
 }
 
 /// One run of the decoder: until it ends (why), or the programme stops (none).
-async fn decode_once(ffmpeg: &str, data_dir: &std::path::Path, rec: &Arc<Rec>, sh: &Shape, picks: &Picks, inputs: &Arc<Inputs>, stop: &mut watch::Receiver<bool>) -> Option<String> {
+#[allow(clippy::too_many_arguments)]
+async fn decode_once(ffmpeg: &str, data_dir: &std::path::Path, rec: &Arc<Rec>, sh: &Shape, picks: &Picks, inputs: &Arc<Inputs>, runner: &Arc<Runner>, stop: &mut watch::Receiver<bool>) -> Option<String> {
     let mut listeners = Vec::new();
     for (k, _) in picks.tracks() {
         match tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await {
@@ -220,8 +252,9 @@ async fn decode_once(ffmpeg: &str, data_dir: &std::path::Path, rec: &Arc<Rec>, s
             let done = Arc::new(AtomicBool::new(false));
             capture = Some(done.clone());
             let name = rec.config().name;
+            let runner = runner.clone();
             let spawned = std::thread::Builder::new().name("programme-capture".into()).spawn(move || {
-                if let crate::recorder::core_in::End::Failed(e) = crate::recorder::core_in::pump(r, video, audio, done) {
+                if let crate::recorder::core_in::End::Failed(e) = crate::recorder::core_in::pump(r, video, audio, done, runner.fluidity.capture.clone()) {
                     tracing::debug!("programme of {name}: its capture ended: {e}");
                 }
             });
@@ -261,7 +294,7 @@ async fn decode_once(ffmpeg: &str, data_dir: &std::path::Path, rec: &Arc<Rec>, s
     // Its pictures, and each track's sound: read as they come.
     let mut readers = Vec::new();
     if let Some(mut out) = child.stdout.take() {
-        let (inputs, size) = (inputs.clone(), sh.frame_bytes() * 3 / 5);
+        let (inputs, size) = (inputs.clone(), sh.picture_bytes());
         readers.push(tokio::spawn(async move {
             loop {
                 // The mixer full: the decoder waits (all of it: the sound stays in step).
@@ -353,44 +386,32 @@ pub fn program_flow(source: &str) -> String {
     format!("stream-out/{}-prog-{}", crate::core::app_id(), source).to_ascii_lowercase()
 }
 
-/// A frame of the mixer (YUV 4:2:0) as UYVY 4:2:2 (each chroma line used for two lines).
-fn yuv420_to_uyvy(src: &[u8], w: usize, h: usize, out: &mut Vec<u8>) {
-    out.resize(w * h * 2, 0);
-    let (cw, ch) = (w / 2, h / 2);
-    let (y, rest) = src.split_at((w * h).min(src.len()));
-    let (u, v) = rest.split_at((cw * ch).min(rest.len()));
-    for row in 0..h {
-        let yl = &y[row * w..(row + 1) * w];
-        let c = (row / 2).min(ch.saturating_sub(1)) * cw;
-        let o = &mut out[row * w * 2..(row + 1) * w * 2];
-        for x in 0..cw {
-            o[4 * x] = u.get(c + x).copied().unwrap_or(128);
-            o[4 * x + 1] = yl[2 * x];
-            o[4 * x + 2] = v.get(c + x).copied().unwrap_or(128);
-            o[4 * x + 3] = yl[2 * x + 1];
-        }
-    }
-}
-
-/// The programme written in MXL, made again if it stops, until the programme ends.
-pub async fn publish(
-    r: Arc<Runner>,
-    sh: Shape,
-    sink: Arc<Mutex<Option<Sink>>>,
-    mut stop: watch::Receiver<bool>,
-) {
+/// The programme's flows in MXL, opened for its mixer (which writes each frame in the grain of
+/// its instant, `crate::mixer`), and opened again when a write failed, until the programme ends.
+pub async fn publish(r: Arc<Runner>, sh: Shape, outlet: Arc<Outlet>, mut stop: watch::Receiver<bool>) {
+    let mut said = String::new();
     loop {
         if *stop.borrow() {
             return;
         }
-        let (r2, sink2, stop2) = (r.clone(), sink.clone(), stop.clone());
-        let ended =
-            tokio::task::spawn_blocking(move || publish_once(&r2, &sh, &sink2, &stop2)).await;
-        if let Ok(Err(e)) = ended {
-            tracing::warn!("programme: {e}");
-            *r.failed.lock().unwrap() = e;
+        if outlet.wanted() {
+            let r2 = r.clone();
+            match tokio::task::spawn_blocking(move || open_writers(&r2, &sh)).await {
+                Ok(Ok(w)) => {
+                    said.clear();
+                    outlet.offer(w);
+                }
+                // Said once (it is tried again every second).
+                Ok(Err(e)) => {
+                    if e != said {
+                        tracing::warn!("programme: {e}");
+                        said.clone_from(&e);
+                    }
+                    *r.failed.lock().unwrap() = e;
+                }
+                Err(_) => {}
+            }
         }
-        *sink.lock().unwrap() = None;
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(1)) => {}
             _ = stop.changed() => {}
@@ -398,80 +419,16 @@ pub async fn publish(
     }
 }
 
-fn publish_once(
-    r: &Arc<Runner>,
-    sh: &Shape,
-    sink: &Arc<Mutex<Option<Sink>>>,
-    stop: &watch::Receiver<bool>,
-) -> Result<(), String> {
-    let mxl = crate::core::mxl()
-        .ok_or("MXL is not available on this server: the Core cannot send the programme")?;
+/// The programme's picture (progressive, at the programme's rate) and sound (stereo) flows.
+fn open_writers(r: &Arc<Runner>, sh: &Shape) -> Result<Writers, String> {
+    let mxl = crate::core::mxl().ok_or("MXL is not available on this server: the Core cannot send the programme")?;
     let flow = program_flow(&r.source);
     let label = format!("Restream {}", r.source);
-    let video = strata_mxl::Video {
-        width: sh.w,
-        height: sh.h,
-        rate: (sh.rate.num, sh.rate.den.max(1)),
-        interlaced: false,
-    };
-    let mut vw = mxl.video_writer(strata_mxl::flow_id(&flow), &label, &video)?;
-    let mut aw = mxl.audio_writer(strata_mxl::flow_id(&format!("{flow}/audio")), &label, 2)?;
-    let (vtx, vrx) = channel::<Vec<u8>>();
-    let (atx, arx) = channel::<Vec<u8>>();
-    let queued = [Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))];
-    let dead = Arc::new(AtomicBool::new(false));
-    // A second waiting at most (the server busy).
-    *sink.lock().unwrap() = Some(Sink {
-        video: vtx,
-        audio: atx,
-        queued: queued.clone(),
-        most: sh.rate.fps() as usize,
-        dead: dead.clone(),
-    });
-    // Written anew: the lives read it again.
-    r.epoch.fetch_add(1, Ordering::Relaxed);
-    crate::procs::tag_thread(
-        format!("streamer:{}", r.source),
-        "Programme to the Core (MXL)",
-    );
-    let (w, h) = (sh.w as usize, sh.h as usize);
-    let mut uyvy = Vec::new();
-    loop {
-        if *stop.borrow() {
-            return Ok(());
-        }
-        let picture = match vrx.recv_timeout(Duration::from_millis(500)) {
-            Ok(p) => p,
-            Err(RecvTimeoutError::Timeout) => continue,
-            Err(RecvTimeoutError::Disconnected) => return Ok(()),
-        };
-        queued[0].fetch_sub(1, Ordering::Relaxed);
-        // Its sound comes with it (the mixer sends both, a frame at a time).
-        let sound = arx.recv_timeout(Duration::from_millis(500)).ok();
-        if sound.is_some() {
-            queued[1].fetch_sub(1, Ordering::Relaxed);
-        }
-        yuv420_to_uyvy(&picture, w, h, &mut uyvy);
-        if let Err(e) = vw.write_uyvy(&uyvy, w * 2) {
-            dead.store(true, Ordering::Relaxed);
-            return Err(e);
-        }
-        if let Some(bytes) = sound {
-            let pcm: Vec<f32> = bytes
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|b| f32::from_le_bytes(*b))
-                .collect();
-            // At the instant of its picture: the sound stays on it.
-            let at = vw.last_frame_audio_index().unwrap_or_else(|| aw.now());
-            if let Err(e) = aw.write_at(at, &pcm) {
-                dead.store(true, Ordering::Relaxed);
-                return Err(e);
-            }
-        }
-        r.last_packet.store(now_ms(), Ordering::Relaxed);
-    }
+    let video = strata_mxl::Video { width: sh.w, height: sh.h, rate: (sh.rate.num, sh.rate.den.max(1)), interlaced: false };
+    Ok(Writers {
+        video: mxl.video_writer(strata_mxl::flow_id(&flow), &label, &video)?,
+        audio: mxl.audio_writer(strata_mxl::flow_id(&format!("{flow}/audio")), &label, 2)?,
+    })
 }
 
 // ---------------------------------------------------------------- helpers
@@ -538,13 +495,15 @@ mod tests {
 
     #[test]
     fn a_source_the_core_encodes_is_read_raw() {
-        let sh = Shape { w: 1920, h: 1080, rate: crate::mixer::Rate { num: 25, den: 1 }, tracks: 2, kbps: 6000 };
+        // 1080i50 in MXL: the programme is 50p (a picture a field).
+        let sh = Shape { w: 1920, h: 1080, rate: crate::mixer::Rate { num: 50, den: 1 }, tracks: 2, kbps: 6000 };
         let v = strata_mxl::Video { width: 1920, height: 1080, rate: (25, 1), interlaced: true };
         let a = raw_decoder_args(&sh, &v, 4, std::path::Path::new("/v"), std::path::Path::new("/a"), &[(0, 7000), (1, 7001)]).join(" ");
-        // Raw pictures and sound, nothing to decode; an interlaced source said so, then deinterlaced.
+        // Raw pictures and sound, nothing to decode; an interlaced source said so, then a picture
+        // made of each field, in 4:2:2.
         assert!(a.contains("-f v210 -video_size 1920x1080 -framerate 25/1 -i /v") && a.contains("-f f32le -ar 48000 -ac 4 -i /a"), "{a}");
-        assert!(a.contains("-vf setfield=tff,bwdif=mode=send_frame:deint=interlaced,scale=1920:1080"), "{a}");
-        assert!(a.contains("fps=25/1:start_time=0,format=yuv420p -f rawvideo -pix_fmt yuv420p pipe:1"), "{a}");
+        assert!(a.contains("-vf setfield=tff,bwdif=mode=send_field:deint=interlaced,scale=1920:1080"), "{a}");
+        assert!(a.contains("fps=50/1:start_time=0,format=uyvy422 -f rawvideo -pix_fmt uyvy422 pipe:1"), "{a}");
         // Each pair of channels a track, to its port.
         assert!(a.contains("-map 1:a -af pan=stereo|c0=c0|c1=c1,aresample=48000") && a.contains("tcp://127.0.0.1:7000"), "{a}");
         assert!(a.contains("-af pan=stereo|c0=c2|c1=c3,aresample=48000") && a.ends_with("tcp://127.0.0.1:7001"), "{a}");
@@ -552,6 +511,82 @@ mod tests {
         assert!(!raw_decoder_args(&sh, &p, 2, std::path::Path::new("/v"), std::path::Path::new("/a"), &[(0, 7000)]).join(" ").contains("setfield"));
     }
     use crate::mixer::Rate;
+
+    /// Where a bright vertical bar is in each picture of raw UYVY (`w` × `h`): the middle of its
+    /// columns.
+    fn bar_places(raw: &[u8], w: usize, h: usize) -> Vec<f64> {
+        raw.chunks_exact(w * h * 2)
+            .filter_map(|f| {
+                let mut col = vec![0u32; w];
+                for y in (0..h).step_by(7) {
+                    for (x, c) in col.iter_mut().enumerate() {
+                        *c += f[(y * w + x) * 2 + 1] as u32;
+                    }
+                }
+                let most = *col.iter().max()?;
+                let bright: Vec<usize> = (0..w).filter(|&x| col[x] * 2 > most).collect();
+                (most > 50 * h.div_ceil(7) as u32).then(|| (bright[0] + bright[bright.len() - 1]) as f64 / 2.0)
+            })
+            .collect()
+    }
+
+    /// With FFmpeg (a build server may lack it): an interlaced clip whose bar moves 4 pixels at
+    /// every field, through the decoder's own filter. Each field gives a picture and the bar moves
+    /// in each: 50 instants of motion a second from 1080i50, not 25.
+    #[test]
+    fn an_interlaced_source_keeps_the_motion_of_every_field() {
+        let run = |args: &[&str]| std::process::Command::new("ffmpeg").args(["-hide_banner", "-nostdin", "-loglevel", "error", "-y"]).args(args).output();
+        if run(&["-version"]).is_err() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("fields-{}", rand_key()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = |name: &str| dir.join(name).to_string_lossy().into_owned();
+        let (w, h) = (320usize, 240usize);
+        let size = format!("{w}x{h}");
+        // 20 interlaced frames (40 fields at 50 a second), top field first: raw (as a source read
+        // in MXL is) and encoded (as a relay is); and 20 progressive frames at 25 a second.
+        let moving = |rate: u32| [format!("color=black:s={size}:r={rate}"), format!("color=white:s=8x{h}:r={rate}")];
+        let [bg, bar] = moving(50);
+        let woven = "[0][1]overlay=x='8+4*n',tinterlace=interleave_top,setfield=tff";
+        let made = [
+            run(&["-f", "lavfi", "-i", &bg, "-f", "lavfi", "-i", &bar, "-filter_complex", woven, "-frames:v", "20", "-c:v", "v210", "-f", "rawvideo", &at("i.v210")]),
+            run(&["-f", "lavfi", "-i", &bg, "-f", "lavfi", "-i", &bar, "-filter_complex", woven, "-frames:v", "20", "-c:v", "mpeg2video", "-q:v", "2", "-flags", "+ildct+ilme", "-top", "1", "-f", "mpegts", &at("i.ts")]),
+            {
+                let [bg, bar] = moving(25);
+                run(&["-f", "lavfi", "-i", &bg, "-f", "lavfi", "-i", &bar, "-filter_complex", "[0][1]overlay=x='8+4*n'", "-frames:v", "20", "-c:v", "mpeg2video", "-q:v", "2", "-f", "mpegts", &at("p.ts")])
+            },
+        ];
+        if made.iter().any(|m| !m.as_ref().is_ok_and(|o| o.status.success())) {
+            // An FFmpeg without what makes the clips: nothing to check.
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        let shape = |rate: u32| Shape { w: w as u32, h: h as u32, rate: Rate { num: rate, den: 1 }, tracks: 0, kbps: 1 };
+        let decoded = |input: &[&str], filter: String| {
+            let o = run(&[input, &["-map", "0:v:0", "-vf", &filter, "-f", "rawvideo", "-pix_fmt", PIXELS, "pipe:1"]].concat()).unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+            bar_places(&o.stdout, w, h)
+        };
+        let steps = |places: &[f64]| places.windows(2).map(|p| p[1] - p[0]).collect::<Vec<_>>();
+        // Read raw (the field order said, as `raw_decoder_args` does) and from the relay: a
+        // picture a field, the bar 4 pixels further in each.
+        let raw = decoded(&["-f", "v210", "-video_size", &size, "-framerate", "25/1", "-i", &at("i.v210")], picture_filter(&shape(50), "setfield=tff,"));
+        let relay = decoded(&["-f", "mpegts", "-i", &at("i.ts")], picture_filter(&shape(50), ""));
+        for places in [&raw, &relay] {
+            assert!((38..=40).contains(&places.len()), "{} pictures from 20 interlaced frames", places.len());
+            assert!(steps(places).iter().all(|s| (s - 4.0).abs() < 1.0), "{places:?}");
+        }
+        // A progressive source goes through as it is: a picture a frame, each its own.
+        let plain = decoded(&["-f", "mpegts", "-i", &at("p.ts")], picture_filter(&shape(25), ""));
+        assert!((19..=20).contains(&plain.len()), "{} pictures from 20 frames", plain.len());
+        assert!(steps(&plain).iter().all(|s| (s - 4.0).abs() < 1.0), "{plain:?}");
+        // The same interlaced source at its frame rate (what the programme was before): half the
+        // pictures, the bar 8 pixels further in each — every other instant of motion lost.
+        let halved = decoded(&["-f", "mpegts", "-i", &at("i.ts")], picture_filter(&shape(25), ""));
+        assert!(steps(&halved).iter().all(|s| (s - 8.0).abs() < 1.0), "{halved:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn decoder_and_encoder() {
@@ -561,7 +596,7 @@ mod tests {
         let d = decoder_args(&sh, "udp://in", &picks, &[7001, 7002]);
         assert!(!d.contains(&"-re".to_string()) && d.contains(&"udp://in".to_string()));
         assert!(d.windows(2).any(|w| w == ["-dts_delta_threshold", "1"]));
-        assert!(d.iter().any(|x| x.starts_with("bwdif") && x.contains("scale=1920:1080") && x.contains("fps=25/1:start_time=0")));
+        assert!(d.iter().any(|x| x.starts_with("bwdif=mode=send_field") && x.contains("scale=1920:1080") && x.contains("fps=25/1:start_time=0,format=uyvy422")));
         assert!(d.windows(2).any(|w| w == ["-map", "0:i:259"]) && d.contains(&"tcp://127.0.0.1:7002".to_string()));
         assert!(d.iter().any(|x| x.starts_with("aresample=48000:async=1:first_pts=0")));
         // Not read: the first ones, as they come.
@@ -597,16 +632,6 @@ mod tests {
         assert_eq!(
             program_flow("AbC123"),
             format!("stream-out/{}-prog-abc123", crate::core::app_id())
-        );
-        let _ = &radio;
-        // The mixer's 4:2:0 as UYVY: each chroma line for two lines.
-        let (w, h) = (4usize, 2usize);
-        let frame: Vec<u8> = vec![10, 11, 12, 13, 20, 21, 22, 23, 100, 101, 200, 201];
-        let mut out = Vec::new();
-        yuv420_to_uyvy(&frame, w, h, &mut out);
-        assert_eq!(
-            out,
-            vec![100, 10, 200, 11, 101, 12, 201, 13, 100, 20, 200, 21, 101, 22, 201, 23]
         );
     }
 }

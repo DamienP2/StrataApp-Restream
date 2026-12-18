@@ -112,6 +112,10 @@ export interface RecorderStatus {
   disconnected?: boolean;
   previewLag: number;
   previewDropped: boolean;
+  /** A source read in MXL: what went wrong reading it since the app started (pictures gone before
+   * they were read: repeated; pictures without their sound; jumps back onto the writer), and
+   * whether something did in the last 10 minutes. */
+  capture?: { repeated: number; silent: number; resynced: number; recent: boolean } | null;
   /** The picture black or frozen, the sound silent: since (server time, ms). */
   blackSince?: number | null;
   frozenSince?: number | null;

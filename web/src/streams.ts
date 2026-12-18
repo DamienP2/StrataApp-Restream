@@ -32,6 +32,35 @@ export interface Destination {
   clean?: boolean;
 }
 
+/** What the server counts of a programme's fluidity since it started. */
+export interface Fluidity {
+  /** Frames written in MXL, each in the grain of its instant. */
+  written: number;
+  /** Frames begun more than a frame late; the latest, ms. */
+  late: number;
+  lateMaxMs: number;
+  /** Frames with the source's picture held (it came late). */
+  repeated: number;
+  /** Frames not made (the mixer more than two frames late). */
+  skipped: number;
+  /** Grains left empty in MXL (the Core repeats the picture before). */
+  holes: number;
+  /** Frames not written (ahead of their instant). */
+  dropped: number;
+  /** The source's pictures waiting: now, the fewest and the most of the last 10 s. */
+  queue: number;
+  queueMin: number;
+  queueMax: number;
+  /** The source read in MXL. */
+  capture: { pictures: number; repeated: number; silent: number; resynced: number; queue: number };
+}
+
+/** What a viewer saw of it: pictures repeated, pictures skipped. */
+export function faults(f?: Fluidity | null): { repeated: number; skipped: number } {
+  if (!f) return { repeated: 0, skipped: 0 };
+  return { repeated: f.repeated + f.holes + f.capture.repeated, skipped: f.skipped + f.dropped };
+}
+
 export interface StreamInfo {
   destination: string;
   source: string;
@@ -50,6 +79,8 @@ export interface StreamInfo {
   history: number[];
   /** Its destination's server cut the link: when the live stops unless it takes it again (server ms). */
   stopAt?: number | null;
+  /** Its programme's fluidity (null: no programme made). */
+  fluidity?: Fluidity | null;
 }
 
 /** The destinations Strata Core reserves for Restream; and why there are none, when it says. */

@@ -4,6 +4,9 @@ export const streaming: Record<string, string> = {
   Sources: 'Sources',
   Destinations: 'Destinations',
   Streamer: 'Streamer',
+  // Fluidity of a programme (pictures a viewer saw repeated or skipped)
+  '{n} repeated': '{n} répétées',
+  '{n} skipped': '{n} sautées',
   // Sources and Programmation
   Continuous: 'Continu',
   'Recording mode': 'Enregistrement',

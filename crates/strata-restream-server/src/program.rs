@@ -5,8 +5,9 @@
 //! last picture (what goes out never stops). Its settings are the source's, shared by all its
 //! lives (`program.json`).
 //!
-//! Made from the first live that takes it to the last: the source's decoder, the mixer (a frame
-//! synchronizer: `crate::mixer`) and the encoder (`crate::engine`), to a relay the lives read.
+//! Made from the first live that takes it to the last: the source's decoder (`crate::engine`) and
+//! the mixer (a frame synchronizer: `crate::mixer`), which writes it in MXL, a frame in the grain
+//! of its instant; the Core reads it there and sends it.
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
@@ -35,7 +36,8 @@ use crate::{
     auth::CurrentUser,
     engine::{rand_key, Ends, Untap, Watch},
     meter::Meters,
-    mixer::{Inputs, Mixer, Pics, Rate, TRACKS},
+    mixer::{Inputs, Mixer, Outlet, Pics, Rate, TRACKS},
+    pace::Fluidity,
     recorder::{now_ms, Manager, Rec},
     state::{Audience, Events, Shared},
 };
@@ -195,28 +197,61 @@ impl Program {
 pub(crate) struct Shape {
     pub w: u32,
     pub h: u32,
-    /// Its rate, exactly the source's (29.97: 30000/1001).
+    /// Its rate: the source's instants of motion, exactly. A progressive source: its frame rate
+    /// (29.97: 30000/1001). An interlaced one: its field rate (1080i50: 50 pictures a second, one
+    /// for each field), so that the programme moves as finely as the source does.
     pub rate: Rate,
     pub tracks: usize,
     pub kbps: u32,
 }
 
+/// The programme's rate for a source of `num / den` frames a second: its field rate when it is
+/// interlaced (`fields`), else its frame rate; 25 when the source's is not known (or not one of
+/// a programme: 10 to 61 a second).
+fn rate_of(num: u32, den: u32, fields: bool) -> Rate {
+    if den == 0 || !(10.0..=61.0).contains(&(num as f64 / den as f64)) {
+        return Rate { num: 25, den: 1 };
+    }
+    // Twice the frames: only up to 60 a second (1080i50, 1080i59.94; never a 50p said interlaced).
+    if fields && num as f64 / den as f64 <= 30.5 {
+        Rate { num: num * 2, den }
+    } else {
+        Rate { num, den }
+    }
+}
+
 impl Shape {
-    fn of(rec: &Rec) -> Shape {
+    /// From what the recorder knows of the source (its relay's description). `fields`: an
+    /// interlaced source gives a picture a field (not a source in segments, whose ten seconds of
+    /// pictures waiting would be twice as many).
+    fn of(rec: &Rec, fields: bool) -> Shape {
         let st = rec.status.lock().unwrap();
         let m = st.media.as_ref();
         let even = |v: u32| v & !1;
         Shape {
             w: m.map(|m| even(m.width)).filter(|w| (64..=4096).contains(w)).unwrap_or(1920),
             h: m.map(|m| even(m.height)).filter(|h| (64..=2160).contains(h)).unwrap_or(1080),
-            rate: m.filter(|m| m.fps_den > 0 && (10.0..=61.0).contains(&m.fps())).map_or(Rate { num: 25, den: 1 }, |m| Rate { num: m.fps_num, den: m.fps_den }),
+            rate: m.map_or(Rate { num: 25, den: 1 }, |m| rate_of(m.fps_num, m.fps_den, fields && m.interlaced)),
             tracks: m.map(|m| m.audio_tracks as usize).unwrap_or(1).min(TRACKS),
             kbps: if st.bitrate > 0 { ((st.bitrate / 1000) as u32).clamp(4000, 12000) } else { 8000 },
         }
     }
-    /// The bytes of one raw picture (YUVA 4:2:0).
-    pub fn frame_bytes(&self) -> usize {
-        (self.w * self.h) as usize * 5 / 2
+
+    /// The same for a source read raw in MXL: its picture as it is there.
+    fn raw(self, v: &strata_mxl::Video) -> Shape {
+        let even = |v: u32| v & !1;
+        let ok = (64..=4096).contains(&even(v.width)) && (64..=2160).contains(&even(v.height));
+        Shape { w: if ok { even(v.width) } else { self.w }, h: if ok { even(v.height) } else { self.h }, rate: rate_of(v.rate.0, v.rate.1, v.interlaced), ..self }
+    }
+
+    /// The bytes of one picture (UYVY 4:2:2).
+    pub fn picture_bytes(&self) -> usize {
+        (self.w * self.h) as usize * 2
+    }
+
+    /// The bytes of one overlay (YUVA 4:2:2, planar).
+    pub fn overlay_bytes(&self) -> usize {
+        (self.w * self.h) as usize * 3
     }
 }
 
@@ -227,7 +262,7 @@ fn overlay_filter(p: &Program, sh: &Shape) -> String {
     // Where it was put, kept inside the picture.
     let x = format!("min({}\\,ow-iw)", (w as f64 * p.x).round() as u32);
     let y = format!("min({}\\,oh-ih)", (h as f64 * p.y).round() as u32);
-    format!("scale=w={bw}:h={h}:force_original_aspect_ratio=decrease,format=rgba,pad={w}:{h}:{x}:{y}:color=black@0,format=yuva420p")
+    format!("scale=w={bw}:h={h}:force_original_aspect_ratio=decrease,format=rgba,pad={w}:{h}:{x}:{y}:color=black@0,format=yuva422p")
 }
 
 /// The default image (no image chosen): on a dark ground, « Le direct reprend dans un instant »
@@ -321,13 +356,15 @@ fn cut(s: &str, n: usize) -> String {
     }
 }
 
-/// A raw picture made by FFmpeg (one frame, YUVA 4:2:0), or none.
-async fn render(ffmpeg: &str, input: &[String], filter: &str, sh: &Shape) -> Option<Vec<u8>> {
+/// A raw picture made by FFmpeg (one frame): opaque (UYVY 4:2:2, as the mixer's pictures are),
+/// or with its alpha (YUVA 4:2:2, planar: an overlay). None: not made.
+async fn render(ffmpeg: &str, input: &[String], filter: &str, sh: &Shape, opaque: bool) -> Option<Vec<u8>> {
+    let (pixels, bytes) = if opaque { ("uyvy422", sh.picture_bytes()) } else { ("yuva422p", sh.overlay_bytes()) };
     let mut cmd = Command::new(ffmpeg);
-    cmd.args(["-hide_banner", "-nostdin", "-loglevel", "error"]).args(input).args(["-vf", filter, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuva420p", "-"]);
+    cmd.args(["-hide_banner", "-nostdin", "-loglevel", "error"]).args(input).args(["-vf", filter, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", pixels, "-"]);
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     let out = tokio::time::timeout(Duration::from_secs(20), cmd.output()).await.ok()?.ok()?;
-    if out.stdout.len() == sh.frame_bytes() {
+    if out.stdout.len() == bytes {
         Some(out.stdout)
     } else {
         tracing::warn!("programme: a picture was not made: {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or(""));
@@ -335,13 +372,17 @@ async fn render(ffmpeg: &str, input: &[String], filter: &str, sh: &Shape) -> Opt
     }
 }
 
-/// A plain picture: transparent (the overlay without one), or the dark ground.
+/// A plain picture: the dark ground (UYVY), or a transparent one (YUVA 4:2:2, planar: the
+/// overlay without one).
 pub(crate) fn plain(sh: &Shape, opaque: bool) -> Vec<u8> {
     let n = (sh.w * sh.h) as usize;
-    let mut v = Vec::with_capacity(sh.frame_bytes());
-    v.resize(n, if opaque { 18 } else { 16 });
-    v.resize(n + n / 2, 128);
-    v.resize(n * 5 / 2, if opaque { 255 } else { 0 });
+    if opaque {
+        return [128u8, 18, 128, 18].repeat(n / 2);
+    }
+    let mut v = Vec::with_capacity(sh.overlay_bytes());
+    v.resize(n, 16);
+    v.resize(2 * n, 128);
+    v.resize(3 * n, 0);
     v
 }
 
@@ -359,14 +400,16 @@ pub struct Runner {
     /// Its source (the recorder's id).
     pub source: String,
     pub(crate) last_packet: AtomicI64,
+    /// What is counted of its fluidity (frames late, repeated, skipped, holes, what waits).
+    pub(crate) fluidity: Arc<Fluidity>,
     users: AtomicUsize,
     tx: mpsc::UnboundedSender<Change>,
     stop: watch::Sender<bool>,
     /// Why its decoder or its encoder stopped last (said to the lives).
     pub(crate) failed: Mutex<String>,
     /// A picture of the source went in (before: the live waits for it).
-    pictured: Arc<AtomicBool>,
-    /// Its encoder's runs: one started again begins its timestamps again, the lives connect again.
+    pub(crate) pictured: AtomicBool,
+    /// The times its flows were opened in MXL (0: not yet).
     pub(crate) epoch: AtomicU64,
     /// Where its making is (said to the lives while they wait for it).
     pub(crate) stage: Mutex<&'static str>,
@@ -394,7 +437,7 @@ impl Runner {
     pub(crate) fn at_stage(&self, s: &'static str) {
         *self.stage.lock().unwrap() = s;
     }
-    /// The run of its encoder.
+    /// The times its flows were opened in MXL.
     pub fn epoch(&self) -> u64 {
         self.epoch.load(Ordering::Relaxed)
     }
@@ -445,6 +488,11 @@ impl Programs {
         self.running.lock().unwrap().contains_key(source)
     }
 
+    /// What is counted of a running programme's fluidity (null: it does not run).
+    pub fn fluidity(&self, source: &str) -> Value {
+        self.running.lock().unwrap().get(source).map_or(Value::Null, |r| r.fluidity.json())
+    }
+
     /// Saves a programme, and gives it to its mixer if it runs.
     fn put(&self, source: &str, p: Program, fade: f64) -> Result<(), String> {
         {
@@ -471,6 +519,7 @@ impl Programs {
         let r = Arc::new(Runner {
             source: source.to_string(),
             last_packet: AtomicI64::new(0),
+            fluidity: Default::default(),
             users: AtomicUsize::new(1),
             failed: Mutex::new(String::new()),
             pictured: Default::default(),
@@ -518,7 +567,12 @@ impl Programs {
             }
         }
         let Some(rec) = self.recorders.get(&source) else { return };
-        let (sh, name) = (Shape::of(&rec), rec.config().name);
+        // A picture a field for an interlaced source; a source the Core encodes: as it is in MXL.
+        let mut sh = Shape::of(&rec, !crate::engine::in_segments(&rec));
+        if let Some(v) = crate::engine::raw_video(&rec).await {
+            sh = sh.raw(&v);
+        }
+        let name = rec.config().name;
         r.at_stage("making its pictures");
         let mut p = self.get(&source);
         let pics = Arc::new(Mutex::new(Pics { image: Arc::new(self.image(&ffmpeg, &p, &sh, &name).await), overlay: Arc::new(self.overlay(&ffmpeg, &p, &sh).await), overlay_was: Arc::new(Vec::new()) }));
@@ -526,11 +580,11 @@ impl Programs {
         // a segment at a time.
         let delay = if crate::engine::in_segments(&rec) { 10 } else { 1 };
         let inputs = Arc::new(Inputs::new(sh.rate, delay));
-        let sink = Arc::new(Mutex::new(None));
+        let outlet = Arc::new(Outlet::default());
         let done = Arc::new(AtomicBool::new(false));
         let _end = Ends(done.clone());
         let (changes, crx) = std::sync::mpsc::channel();
-        if let Err(e) = (Mixer { source: source.clone(), shape: sh, program: p.clone(), inputs: inputs.clone(), pics: pics.clone(), changes: crx, sink: sink.clone(), done: done.clone(), pictured: r.pictured.clone() }).spawn() {
+        if let Err(e) = (Mixer { shape: sh, program: p.clone(), inputs: inputs.clone(), pics: pics.clone(), changes: crx, outlet: outlet.clone(), done: done.clone(), runner: r.clone() }).spawn() {
             *r.failed.lock().unwrap() = e.to_string();
             return;
         }
@@ -545,12 +599,7 @@ impl Programs {
         let key = rand_key();
         rec.taps.lock().unwrap().push((key, watch.port));
         let _untap = Untap(rec.clone(), key);
-        tokio::spawn(crate::engine::publish(
-            r.clone(),
-            sh,
-            sink,
-            r.stop.subscribe(),
-        ));
+        tokio::spawn(crate::engine::publish(r.clone(), sh, outlet, r.stop.subscribe()));
         tokio::spawn(crate::engine::decode(
             self.recorders.clone(),
             source.clone(),
@@ -630,11 +679,11 @@ impl Programs {
         let made = match file {
             Some(file) => {
                 let input = vec!["-i".to_string(), file.to_string_lossy().into_owned()];
-                render(ffmpeg, &input, &format!("scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=0x0b0e16,setsar=1"), sh).await
+                render(ffmpeg, &input, &format!("scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=0x0b0e16,setsar=1"), sh, true).await
             }
             None => {
                 let (input, filter, files) = default_slate(&self.data_dir, name, w, h);
-                let made = render(ffmpeg, &input, &filter, sh).await;
+                let made = render(ffmpeg, &input, &filter, sh, true).await;
                 for f in files {
                     let _ = std::fs::remove_file(f);
                 }
@@ -647,7 +696,7 @@ impl Programs {
     /// The overlay placed on a transparent picture of the programme's size.
     async fn overlay(&self, ffmpeg: &str, p: &Program, sh: &Shape) -> Vec<u8> {
         let made = match p.overlay.as_deref().and_then(|id| crate::slates::file_of(&self.data_dir, id)) {
-            Some(file) => render(ffmpeg, &["-i".to_string(), file.to_string_lossy().into_owned()], &overlay_filter(p, sh), sh).await,
+            Some(file) => render(ffmpeg, &["-i".to_string(), file.to_string_lossy().into_owned()], &overlay_filter(p, sh), sh, false).await,
             None => None,
         };
         made.unwrap_or_else(|| plain(sh, false))
@@ -672,7 +721,7 @@ async fn read(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(sou
         let at = |v: &Vec<String>, k: usize| v.get(k).cloned().unwrap_or_default();
         ((0..m.audio_tracks as usize).map(|k| at(&m.audio_langs, k)).collect::<Vec<_>>(), (0..m.audio_tracks as usize).map(|k| at(&m.audio_kinds, k)).collect::<Vec<_>>())
     }).unwrap_or_default();
-    Ok(Json(json!({ "program": programs.get(&source), "tracks": langs, "kinds": kinds, "running": programs.is_running(&source) })))
+    Ok(Json(json!({ "program": programs.get(&source), "tracks": langs, "kinds": kinds, "running": programs.is_running(&source), "fluidity": programs.fluidity(&source) })))
 }
 
 /// The settings (not what is on air, nor where the overlay is: CUT and AUTO say that).
@@ -821,7 +870,29 @@ mod tests {
     #[test]
     fn plain_pictures() {
         let sh = Shape { w: 4, h: 2, rate: Rate { num: 25, den: 1 }, tracks: 0, kbps: 1 };
-        assert_eq!(plain(&sh, false), vec![16, 16, 16, 16, 16, 16, 16, 16, 128, 128, 128, 128, 0, 0, 0, 0, 0, 0, 0, 0]);
-        assert_eq!(plain(&sh, true).len(), sh.frame_bytes());
+        assert_eq!(plain(&sh, false), [[16u8; 8], [128; 8], [0; 8]].concat());
+        assert_eq!(plain(&sh, false).len(), sh.overlay_bytes());
+        assert_eq!(plain(&sh, true), [128u8, 18, 128, 18].repeat(4));
+        assert_eq!(plain(&sh, true).len(), sh.picture_bytes());
+    }
+
+    #[test]
+    fn an_interlaced_source_makes_a_picture_a_field() {
+        // 1080i50: 50 pictures a second; 1080i59.94: 59.94.
+        assert_eq!(rate_of(25, 1, true), Rate { num: 50, den: 1 });
+        assert_eq!(rate_of(30000, 1001, true), Rate { num: 60000, den: 1001 });
+        // Progressive: its frames.
+        assert_eq!(rate_of(25, 1, false), Rate { num: 25, den: 1 });
+        assert_eq!(rate_of(50, 1, false), Rate { num: 50, den: 1 });
+        // A 50p said interlaced: never 100.
+        assert_eq!(rate_of(50, 1, true), Rate { num: 50, den: 1 });
+        // Not known: 25.
+        assert_eq!(rate_of(0, 0, true), Rate { num: 25, den: 1 });
+        assert_eq!(rate_of(1000, 1, false), Rate { num: 25, den: 1 });
+        // A source read raw in MXL: its picture there.
+        let sh = shape(2).raw(&strata_mxl::Video { width: 1280, height: 720, rate: (50, 1), interlaced: false });
+        assert_eq!((sh.w, sh.h, sh.rate, sh.tracks), (1280, 720, Rate { num: 50, den: 1 }, 2));
+        let sh = shape(2).raw(&strata_mxl::Video { width: 1920, height: 1080, rate: (25, 1), interlaced: true });
+        assert_eq!((sh.w, sh.h, sh.rate), (1920, 1080, Rate { num: 50, den: 1 }));
     }
 }

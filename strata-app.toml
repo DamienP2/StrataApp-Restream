@@ -7,7 +7,7 @@ access = "/strata/access"
 settings = "/strata/settings"
 
 [requires]
-core = ">=0.5.96, <1"
+core = ">=0.5.153, <1"
 
 [run]
 command = "bin/strata-restream"
@@ -143,20 +143,20 @@ params = [
 id = "recorders"
 group = "État"
 name = "Sources"
-description = "Les sources et leur enregistrement."
+description = "Les sources et leur enregistrement ; `capture` : ce qui a manqué à leur lecture en MXL."
 http = "GET /recorders"
 
 [[api.commands]]
 id = "streams"
 group = "État"
 name = "Lives"
-description = "Les lives en cours."
+description = "Les lives en cours ; `fluidity` : images en retard, répétées, sautées, trous, file."
 http = "GET /streams"
 
 [[api.commands]]
 id = "program"
 group = "État"
 name = "Programme"
-description = "Le programme d'une source : image, incrustation, à l'antenne."
+description = "Le programme d'une source : image, incrustation, à l'antenne ; `fluidity` quand il tourne."
 http = "GET /program/{source}"
 params = [{ id = "source", name = "Source", description = "id de la source", example = "tf1" }]
