@@ -174,7 +174,7 @@ async fn metrics(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiRe
     let memory = if m.mem_total > 0 { m.mem_used as f64 / m.mem_total as f64 * 100.0 } else { 0.0 };
     let out_mbps = s.streams.out_kbps() / 1000.0;
     let limit = s.config.load().limits.upload_mbps;
-    let upload = (limit > 0.0).then(|| out_mbps / limit * 100.0);
+    let upload = (limit > 0.0).then_some(out_mbps / limit * 100.0);
     let r = |v: f64| (v * 10.0).round() / 10.0;
     Ok(Json(json!({
         "machine": m,
