@@ -7,7 +7,7 @@ access = "/strata/access"
 settings = "/strata/settings"
 
 [requires]
-core = ">=0.5.153, <1"
+core = ">=0.5.222, <1"
 
 [run]
 command = "bin/strata-restream"
@@ -30,6 +30,18 @@ default = true
 id = "stream.mixer"
 group = "Streamer"
 name = "Piloter le programme"
+
+[[rights]]
+id = "stream.slates"
+group = "Streamer"
+name = "Gérer les cartons"
+was = ["stream.mixer"]
+
+[[rights]]
+id = "stream.pages"
+group = "Streamer"
+name = "Piloter les pages web"
+was = ["stream.mixer"]
 
 [[rights]]
 id = "stream.run.own"

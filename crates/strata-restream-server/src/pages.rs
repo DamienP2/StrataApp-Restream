@@ -1037,9 +1037,9 @@ pub fn routes() -> Router<Shared> {
         .route("/api/pages/{id}/live", get(live))
 }
 
-/// Who may browse, reframe and pilot a page: who pilots them in the Streamer, or extracts.
+/// Who may browse, reframe and pilot a page.
 fn may(me: &crate::auth::User) -> bool {
-    me.can("stream.mixer")
+    me.can("stream.pages")
 }
 
 fn page_of(s: &Shared, id: &str) -> ApiResult<Arc<Page>> {

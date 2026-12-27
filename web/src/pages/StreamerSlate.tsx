@@ -67,7 +67,8 @@ export function DefaultSlate({ name }: { name: string }) {
   );
 }
 
-/** A source's pictures of one use: `chosen` ticked; `fallback`, the tile meaning "none", if there is one. */
+/** A source's pictures of one use: `chosen` ticked; `fallback`, the tile meaning "none", if there is
+ * one; `disabled`: none may be chosen; `manage`: they may be added and deleted. */
 export function Gallery({
   use,
   source,
@@ -75,6 +76,7 @@ export function Gallery({
   onChoose,
   fallback,
   disabled,
+  manage,
 }: {
   use: Use;
   source: string;
@@ -82,6 +84,7 @@ export function Gallery({
   onChoose: (id: string | null) => Promise<void> | void;
   fallback?: { name: string; pic: ReactNode };
   disabled?: boolean;
+  manage: boolean;
 }) {
   const [pics, reload] = usePictures();
   const toast = useApp((s) => s.toast);
@@ -117,7 +120,7 @@ export function Gallery({
     }
     await reload();
     // One picture sent: it is the one chosen.
-    if (ok.length === 1 && last) await onChoose(last);
+    if (ok.length === 1 && last && !disabled) await onChoose(last);
   };
 
   const remove = async (img: Picture) => {
@@ -130,7 +133,7 @@ export function Gallery({
     if (!sure) return;
     try {
       await api("DELETE", `/api/slates/${img.id}`);
-      if (chosen === img.id) await onChoose(null);
+      if (chosen === img.id && !disabled) await onChoose(null);
       await reload();
     } catch (e) {
       showError(e);
@@ -156,7 +159,7 @@ export function Gallery({
           <Check size={11} />
         </span>
       )}
-      {img && !disabled && (
+      {img && manage && (
         <button
           type="button"
           className="gal-del icon-btn ghost danger"
@@ -177,7 +180,7 @@ export function Gallery({
     <div
       className={`gal ${over ? "over" : ""}`}
       onDragOver={(e) => {
-        if (disabled) return;
+        if (!manage) return;
         e.preventDefault();
         setOver(true);
       }}
@@ -185,12 +188,12 @@ export function Gallery({
       onDrop={(e) => {
         e.preventDefault();
         setOver(false);
-        if (!disabled) void send(e.dataTransfer.files);
+        if (manage) void send(e.dataTransfer.files);
       }}
     >
       {fallback && tile(null, fallback.name, fallback.pic)}
       {list.map((img) => tile(img.id, img.name, <img src={pictureUrl(img.id)} alt="" loading="lazy" />, img))}
-      {!disabled && (
+      {manage && (
         <button type="button" className="gal-add" disabled={full} onClick={() => input.current?.click()}>
           <Plus size={20} />
           <span>{sending > 0 ? t("Sending…") : full ? t("{n} at most", { n: EACH }) : overlay ? t("Add a PNG") : t("Add an image")}</span>

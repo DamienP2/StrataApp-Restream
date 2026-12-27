@@ -12,9 +12,11 @@ use crate::{
 
 /// The rights, in the order shown, each with its part of the app, the clips' "theirs" / "the
 /// others'" (else empty), and what it lets do (English).
-pub static PERMS: [(&str, &str, &str, &str); 6] = [
+pub static PERMS: [(&str, &str, &str, &str); 8] = [
     ("stream.access", "Streamer", "", "Access"),
     ("stream.mixer", "Streamer", "", "Control the mixer"),
+    ("stream.slates", "Streamer", "", "Manage the images"),
+    ("stream.pages", "Streamer", "", "Pilot the web pages"),
     ("stream.run.own", "Streamer", "", "Start and stop their streams"),
     ("stream.run.all", "Streamer", "", "Start and stop the others' streams"),
     ("control.slots.own", "Control Room", "", "Program their broadcasts"),
@@ -81,5 +83,68 @@ mod tests {
     fn upgrades() {
         assert_eq!(upgraded(&["stream.pilot".into(), "stream.program".into(), "stream.view".into()]), vec!["stream.access", "stream.mixer"]);
         assert!(upgraded(&["nonsense".into()]).is_empty());
+    }
+
+    /// Les droits de la fiche (`strata-app.toml`), dans leur ordre.
+    fn manifest() -> Vec<String> {
+        let mut in_right = false;
+        let mut out = Vec::new();
+        for l in include_str!("../../../strata-app.toml").lines().map(str::trim) {
+            if l.starts_with('[') {
+                in_right = l == "[[rights]]";
+            } else if let Some(id) = l.strip_prefix("id = \"").filter(|_| in_right) {
+                out.push(id.trim_end_matches('"').to_string());
+            }
+        }
+        out
+    }
+
+    /// Ce que le code demande vraiment : chaque `can("…")` des sources.
+    fn asked() -> std::collections::BTreeSet<String> {
+        fn read(dir: &std::path::Path, out: &mut std::collections::BTreeSet<String>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    read(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    // Sans les tests, à la fin de chaque fichier.
+                    let text = std::fs::read_to_string(&p).unwrap();
+                    let code = text.split("#[cfg(test)]\nmod tests").next().unwrap();
+                    out.extend(code.split(".can(\"").skip(1).filter_map(|x| x.split_once('"')).map(|x| x.0.to_string()));
+                }
+            }
+        }
+        let mut out = std::collections::BTreeSet::new();
+        read(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut out);
+        out
+    }
+
+    /// Ceux que Restream tient encore du code de LiveCut (clips, découpe, régie) : pas dans la
+    /// fiche, donc aux administrateurs seulement (`User::can`).
+    const LIVECUT: [&str; 10] = ["clips.access", "clips.all.upload", "clips.own.upload", "control.access", "control.rec.start", "control.rec.stop", "control.rec.stop.own", "cut.make", "cut.send", "cut.view"];
+
+    #[test]
+    fn the_rights_of_the_manifest_are_the_ones_asked() {
+        let said = manifest();
+        assert_eq!(said, all(), "the manifest and PERMS, in the same order");
+        let said: std::collections::BTreeSet<String> = said.into_iter().collect();
+        let asked = asked();
+        assert!(said.is_subset(&asked), "each right of the manifest is asked: {:?}", said.difference(&asked));
+        let rest: Vec<&String> = asked.difference(&said).collect();
+        assert_eq!(rest, LIVECUT, "each right asked is in the manifest");
+        // Given all the same: nothing, but to an admin.
+        let mut u = crate::auth::test_user("ann", false, &[]);
+        u.rights = Some(LIVECUT.map(String::from).to_vec());
+        assert!(LIVECUT.iter().all(|r| !u.can(r)));
+    }
+
+    /// Le programme, les cartons, les pages web : trois droits, aucun n'en donne un autre.
+    #[test]
+    fn the_programme_the_images_and_the_pages_apart() {
+        let u = |r: &str| crate::auth::User { rights: Some(vec!["stream.access".into(), r.into()]), ..crate::auth::test_user("ann", false, &[]) };
+        let three = ["stream.mixer", "stream.slates", "stream.pages"];
+        for r in three {
+            assert!(three.iter().all(|x| u(r).can(x) == (*x == r)), "{r}");
+        }
     }
 }

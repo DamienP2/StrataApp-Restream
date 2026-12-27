@@ -49,8 +49,11 @@ priorité temps réel de ses fils de cadence (`STRATA_RT_PRIORITY` ; sans elle, 
 quels). Il faut FFmpeg sur le serveur, et le Core 0.5.153 au moins (historique MXL de 500 ms).
 
 Droits (`[[rights]]`, donnés par le Core dans `X-Strata-Rights`) : `stream.access` (ouvrir Restream),
-`stream.mixer` (le programme : image, habillage, pages web), `stream.run.own` / `stream.run.all`
-(lancer et arrêter ses lives, ceux des autres). Chaque route les vérifie ; un droit que Restream ne
+`stream.mixer` (le programme : ce qui est à l'antenne, l'image et l'habillage choisis, le son),
+`stream.slates` (les cartons : ajouter et supprimer des images), `stream.pages` (ouvrir, recadrer et
+piloter une page web), `stream.run.own` / `stream.run.all` (lancer et arrêter ses lives, ceux des
+autres), `control.slots.own` / `control.slots.all` (programmer ses diffusions, celles des autres).
+Chaque route les vérifie ; un droit que Restream ne
 déclare pas (clips, découpe, régie, hérités de LiveCut) n'est qu'aux administrateurs. Quand le Core
 dit que les accès ont changé (`POST /strata/changed`), Restream relit ce que le Core lui a dit et les
 pages ouvertes se reconnectent avec les droits du moment, sans être rechargées (et relisent leurs

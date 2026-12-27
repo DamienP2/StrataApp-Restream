@@ -112,7 +112,7 @@ struct Named {
 }
 
 async fn add(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): Query<Named>, body: Bytes) -> ApiResult<Json<Image>> {
-    require(me.can("stream.mixer"))?;
+    require(me.can("stream.slates"))?;
     if body.len() > MAX {
         return Err(bad("an image is 10 MB at most"));
     }
@@ -159,7 +159,7 @@ async fn add(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): Qu
 }
 
 async fn remove(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<StatusCode> {
-    require(me.can("stream.mixer"))?;
+    require(me.can("stream.slates"))?;
     let data_dir = s.data_dir.clone();
     let who = me.clone();
     let gone = crate::api::blocking(move || -> Result<Option<Image>, String> {
@@ -174,6 +174,8 @@ async fn remove(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(i
     .await?
     .map_err(bad)?
     .ok_or_else(|| not_found("image"))?;
+    // A programme that had it: without (its default picture, no overlay).
+    s.streams.programs.forget_picture(&gone.id);
     tracing::info!("{} deleted the Streamer's picture {}", me.username, gone.name);
     s.changed("slates");
     Ok(StatusCode::NO_CONTENT)

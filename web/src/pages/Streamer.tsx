@@ -71,7 +71,7 @@ function Center({ rec }: { rec: Recorder }) {
   const { st, timezone } = useApp(useShallow((s) => ({ st: s.status[rec.id], timezone: s.timezone })));
   // Preparing the output (picture, overlay, sound), and piloting a web page: each its right.
   const run = useApp((s) => can.has(s.auth?.user, 'stream.mixer'));
-  const pilot = run;
+  const pilot = useApp((s) => can.has(s.auth?.user, 'stream.pages'));
   // A source is received only while shown here or sent (asked again every 10 s).
   useEffect(() => {
     const ask = () => void api('POST', `/api/recorders/${rec.id}/demand`).catch(() => {});

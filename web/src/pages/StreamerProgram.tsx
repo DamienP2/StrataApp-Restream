@@ -393,6 +393,8 @@ export type Tab = "image" | "overlay";
 /** The source's pictures: its image, its overlay. */
 export function PicturesModal({ rec, prog, use, onClose, onPlace }: { rec: Recorder; prog: ProgramApi; use: Tab; onClose: () => void; onPlace: (p: { x: number; y: number; size: number }) => void }) {
   const run = useApp((s) => can.has(s.auth?.user, "stream.mixer"));
+  // Adding and deleting pictures: its own right (choosing one is the programme's).
+  const manage = useApp((s) => can.has(s.auth?.user, "stream.slates"));
   const width = useApp((s) => s.status[rec.id]?.media?.width) || 1920;
   if (!prog.state) return null;
   const p = prog.state.program;
@@ -417,10 +419,10 @@ export function PicturesModal({ rec, prog, use, onClose, onPlace }: { rec: Recor
         </header>
         <div className="pg-settings-body">
           {use === "image" ? (
-            <Gallery use="image" source={rec.id} chosen={p.image} onChoose={(image) => prog.set({ image })} fallback={{ name: t("Default"), pic: <DefaultSlate name={rec.name} /> }} disabled={!run} />
+            <Gallery use="image" source={rec.id} chosen={p.image} onChoose={(image) => prog.set({ image })} fallback={{ name: t("Default"), pic: <DefaultSlate name={rec.name} /> }} disabled={!run} manage={manage} />
           ) : (
             <>
-              <Gallery use="overlay" source={rec.id} chosen={p.overlay} onChoose={(overlay) => prog.set({ overlay, ...(overlay === p.overlay ? {} : { overlayOn: false }) })} fallback={{ name: tc("overlay", "None"), pic: null }} disabled={!run} />
+              <Gallery use="overlay" source={rec.id} chosen={p.overlay} onChoose={(overlay) => prog.set({ overlay, ...(overlay === p.overlay ? {} : { overlayOn: false }) })} fallback={{ name: tc("overlay", "None"), pic: null }} disabled={!run} manage={manage} />
               {p.overlay && (
                 <div className="pg-ovl-set">
                   <label>

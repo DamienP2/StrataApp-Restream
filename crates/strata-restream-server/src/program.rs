@@ -484,6 +484,16 @@ impl Programs {
         self.all.lock().unwrap().get(source).cloned().unwrap_or_default()
     }
 
+    /// A picture deleted: the programmes that had it go on without (their default picture, no overlay).
+    pub fn forget_picture(&self, id: &str) {
+        let had: Vec<(String, Program)> = self.all.lock().unwrap().iter().filter_map(|(source, p)| without(p, id).map(|p| (source.clone(), p))).collect();
+        for (source, p) in had {
+            if let Err(e) = self.put(&source, p, 0.0) {
+                tracing::warn!("{source}: its programme could not be saved without the picture deleted: {e}");
+            }
+        }
+    }
+
     pub fn is_running(&self, source: &str) -> bool {
         self.running.lock().unwrap().contains_key(source)
     }
@@ -738,6 +748,18 @@ async fn write(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(so
     Ok(Json(json!(p)))
 }
 
+/// The programme without this picture; none: it does not have it.
+fn without(p: &Program, id: &str) -> Option<Program> {
+    let mut n = p.clone();
+    if n.image.as_deref() == Some(id) {
+        n.image = None;
+    }
+    if n.overlay.as_deref() == Some(id) {
+        (n.overlay, n.overlay_on) = (None, false);
+    }
+    (n != *p).then_some(n)
+}
+
 /// The overlay stays on air only while it is the same: another one chosen (or none) is not on
 /// air until its CUT or AUTO puts it there.
 fn kept_on(now: &Program, next: &Program) -> bool {
@@ -807,6 +829,16 @@ mod tests {
 
     fn shape(tracks: usize) -> Shape {
         Shape { w: 1920, h: 1080, rate: Rate { num: 25, den: 1 }, tracks, kbps: 8000 }
+    }
+
+    #[test]
+    fn a_picture_deleted_leaves_the_programmes_that_had_it() {
+        let p = Program { image: Some("a".into()), image_on: true, overlay: Some("b".into()), overlay_on: true, ..Default::default() };
+        assert!(without(&p, "c").is_none());
+        let n = without(&p, "a").unwrap();
+        assert!(n.image.is_none() && n.image_on && n.overlay == p.overlay && n.overlay_on);
+        let n = without(&p, "b").unwrap();
+        assert!(n.overlay.is_none() && !n.overlay_on && n.image == p.image);
     }
 
     #[test]
